@@ -55,33 +55,32 @@ class GameMap {
   DirectionalLight createDirectionalLight() =>
       DirectionalLight(color: const ColorRgba(1, 0.92, 0.78), intensity: 1.1);
 
-  PerspectiveCamera createCamera() => PerspectiveCamera(
-    position: Vector3(8, 7, 5),
-    target: Vector3.zero(),
-    far: 100000,
-  );
-
   Future<void> run(GraphicsWindow window) async {
-    final tvPhysics = PhysicsBodyOptions.mesh(
-      motionType: PhysicsMotionType.dynamic,
-      friction: 0.8,
-      restitution: 0,
-      angularDamping: 0.4,
+    PerspectiveCamera camera = PerspectiveCamera(
+      position: Vector3(0, 8, 11),
+      target: Vector3.zero(),
+      far: 100000,
     );
+
+    print(camera.position);
+
     final model = await GameObject.model(
       'assets/television_02.glb',
-      physics: tvPhysics,
+      scale: Vector3(5, 5, 5),
+      physics: PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.dynamic),
+    );
+    final terrian = await GameObject.model(
+      'assets/sant_jeroni.glb',
+      physics: PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.static),
     );
 
-    scene.add(model);
-
-    final camera = createCamera();
     ModelLoader.frameCamera(
       camera,
-      model.meshes,
+      terrian.meshes,
       aspectRatio: windowWidth / windowHeight,
     );
-
+    scene.add(terrian);
+    scene.add(model);
     final directionalLight = createDirectionalLight();
     final freeCamera = FreeCameraController();
     final timer = Stopwatch()..start();
@@ -129,12 +128,17 @@ class GameMap {
             final obj = model.clone(
               position: spawnPosition,
               rotation: Quaternion.identity(),
-              physics: tvPhysics,
+              physics: PhysicsBodyOptions.mesh(
+                motionType: PhysicsMotionType.dynamic,
+              ),
             );
             scene.add(obj);
             ScaneObjectRun(scene);
             physics.add(obj);
           }
+        }
+        if (window.isKeyDown(win32.VK_P)) {
+          print(camera.position.toString());
         }
         spawnKeyWasDown = spawnKeyIsDown;
 

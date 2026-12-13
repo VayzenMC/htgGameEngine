@@ -28,7 +28,7 @@ class PerspectiveCamera {
     }
   }
 
-  final Vector3 position;
+  Vector3 position;
   final Vector3 target;
   final Vector3 up;
   final double verticalFieldOfView;

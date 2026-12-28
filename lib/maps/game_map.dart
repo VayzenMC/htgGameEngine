@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:htg/core/free_camera.dart';
 import 'package:htg/core/game_object.dart';
 import 'package:htg/core/game_scene.dart';
 import 'package:htg/core/physics/physics_runner.dart';
+import 'package:htg/scripts/free_camera.dart';
 import 'package:htg_grahp/htg_grahp.dart';
 import 'package:vector_math/vector_math_64.dart';
 import 'package:win32/win32.dart' as win32;
@@ -56,7 +56,7 @@ class GameMap {
       DirectionalLight(color: const ColorRgba(1, 0.92, 0.78), intensity: 1.1);
 
   Future<void> run(GraphicsWindow window) async {
-    PerspectiveCamera camera = PerspectiveCamera(
+    final camera = PerspectiveCamera(
       position: Vector3(0, 8, 11),
       target: Vector3.zero(),
       far: 100000,
@@ -73,16 +73,30 @@ class GameMap {
       'assets/sant_jeroni.glb',
       physics: PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.static),
     );
-
-    ModelLoader.frameCamera(
-      camera,
-      terrian.meshes,
-      aspectRatio: windowWidth / windowHeight,
-    );
     scene.add(terrian);
     scene.add(model);
+    scene.camera = camera;
+    scene.window = window;
+
     final directionalLight = createDirectionalLight();
-    final freeCamera = FreeCameraController();
+    var shouldExit = false;
+
+    final player = GameObject.cube(
+      name: 'Player',
+      render: false,
+      position: camera.position,
+      scriptFixedLoop: (object, deltaSeconds, getIt) {
+        final activeScene = getIt<GameScene>();
+        if (freeCameraController(activeScene, deltaSeconds)) {
+          shouldExit = true;
+        }
+        final activeCamera = activeScene.camera;
+        if (activeCamera != null) {
+          object.position = activeCamera.position;
+        }
+      },
+    );
+    scene.add(player);
     final timer = Stopwatch()..start();
     var fpsFrames = 0;
     var fpsElapsed = Duration.zero;
@@ -90,7 +104,7 @@ class GameMap {
     var spawnKeyWasDown = false;
     try {
       for (final object in scene.objects) {
-        if (object.physics != null) {
+        if (object.active && object.physics != null) {
           physics.add(object);
         }
       }
@@ -103,13 +117,8 @@ class GameMap {
             frameTime.inMicroseconds / Duration.microsecondsPerSecond;
         previousFrame = now;
 
-        if (freeCamera.update(
-          camera,
-          window,
-          deltaSeconds.clamp(0, 0.1).toDouble(),
-        )) {
-          break;
-        }
+        ScaneObjectFixedRun(scene, deltaSeconds.clamp(0, 0.1).toDouble());
+        if (shouldExit) break;
 
         final spawnKeyIsDown = window.isKeyDown(win32.VK_F);
         if (spawnKeyIsDown && !spawnKeyWasDown) {

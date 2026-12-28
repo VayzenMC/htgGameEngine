@@ -1,3 +1,4 @@
+import 'package:get_it/get_it.dart';
 import 'package:htg/core/game_object.dart';
 import 'package:htg/core/game_scene.dart';
 import 'package:htg_grahp/htg_grahp.dart';
@@ -126,7 +127,7 @@ void main() {
     var secondCount = 0;
     final first = GameObject.cube(
       name: 'First',
-      scriptOnes: (object) {
+      scriptOnes: (object, _) {
         firstCount++;
         object.position.x += 3;
       },
@@ -143,7 +144,7 @@ void main() {
 
     final second = GameObject.sphere(
       name: 'Second',
-      scriptOnes: (object) {
+      scriptOnes: (object, _) {
         secondCount++;
         object.scale = Vector3(2, 2, 2);
       },
@@ -159,14 +160,14 @@ void main() {
   test('ScaneObjectLoopedRun executes scriptLoop every frame for all objects', () {
     final mover = GameObject.cube(
       name: 'Mover',
-      scriptLoop: (object, deltaSeconds) {
+      scriptLoop: (object, deltaSeconds, _) {
         object.position.x += 2 * deltaSeconds;
       },
     );
     var zeroDtCalls = 0;
     final counter = GameObject.cube(
       name: 'Counter',
-      scriptLoop: (object, deltaSeconds) {
+      scriptLoop: (object, deltaSeconds, _) {
         zeroDtCalls++;
       },
     );
@@ -193,5 +194,100 @@ void main() {
     copy.position.y += 10;
     expect(original.position.y, 2);
     expect(copy.meshes.single.transform.position.y, 15);
+  });
+
+  test('PhysicsBodyOptions stores a defensive copy of velocity and validates it', () {
+    final input = Vector3(1, 2, 3);
+    final options = PhysicsBodyOptions.cube(velocity: input);
+    input.x = 99;
+
+    expect(options.velocity, Vector3(1, 2, 3));
+    expect(PhysicsBodyOptions.sphere().velocity, Vector3.zero());
+    expect(
+      () => PhysicsBodyOptions.box(
+        halfExtents: Vector3.all(1),
+        velocity: Vector3(double.nan, 0, 0),
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('GameObject active and render flags control scripts, meshes, and rendering', () {
+    var initCalls = 0;
+    var loopCalls = 0;
+    final hidden = GameObject.cube(
+      name: 'Hidden',
+      render: false,
+      scriptOnes: (_, _) => initCalls++,
+      scriptLoop: (_, _, _) => loopCalls++,
+    );
+    final inactive = GameObject.sphere(
+      name: 'Inactive',
+      active: false,
+      scriptOnes: (_, _) => initCalls++,
+      scriptLoop: (_, _, _) => loopCalls++,
+    );
+    final visible = GameObject.pyramid(name: 'Visible');
+    final scene = GameScene(objects: [hidden, inactive, visible]);
+
+    expect(hidden.active, isTrue);
+    expect(hidden.render, isFalse);
+    expect(inactive.active, isFalse);
+    expect(inactive.render, isTrue);
+    expect(visible.active, isTrue);
+    expect(visible.render, isTrue);
+
+    ScaneObjectRun(scene);
+    ScaneObjectLoopedRun(scene, 0.1);
+    expect(initCalls, 1);
+    expect(loopCalls, 1);
+    expect(scene.meshes, [hidden.meshes.single, visible.meshes.single]);
+    expect(scene.renderScene().meshes, [visible.meshes.single]);
+
+    final cloned = hidden.clone(active: false);
+    expect(cloned.active, isFalse);
+    expect(cloned.render, isFalse);
+  });
+
+  test('ScaneObjectRun and loops expose current scene via GetIt and run fixed loop', () {
+    final scene = GameScene();
+    final spawner = GameObject.cube(
+      name: 'Spawner',
+      scriptOnes: (_, getIt) {
+        getIt<GameScene>().add(GameObject.sphere(name: 'Spawned'));
+      },
+      scriptFixedLoop: (object, dt, getIt) {
+        getIt<GameScene>().objects
+            .firstWhere((o) => o.name == 'Spawned')
+            .position
+            .y += dt * 10;
+      },
+    );
+    scene.add(spawner);
+
+    ScaneObjectRun(scene);
+    expect(GetIt.instance<GameScene>(), same(scene));
+    expect(scene.objects.map((o) => o.name), ['Spawner', 'Spawned']);
+
+    ScaneObjectFixedRun(scene, 0.25);
+    expect(scene.objects[1].position.y, closeTo(2.5, 1e-9));
+  });
+
+  test('PhysicsBodyOptions rejects locking all position and rotation axes on dynamic body', () {
+    expect(
+      () => PhysicsBodyOptions.cube(
+        lockPosition: const PhysicsAxisLock.all(),
+        lockRotation: const PhysicsAxisLock.all(),
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      PhysicsBodyOptions.cube(
+        motionType: PhysicsMotionType.static,
+        lockPosition: const PhysicsAxisLock.all(),
+        lockRotation: const PhysicsAxisLock.all(),
+      ).lockPosition.isAllLocked,
+      isTrue,
+    );
   });
 }

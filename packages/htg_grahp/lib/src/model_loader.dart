@@ -39,11 +39,8 @@ class ModelLoader {
     );
   }
 
-  static void frameCamera(
-    PerspectiveCamera camera,
-    Iterable<MeshInstance> meshes, {
-    required double aspectRatio,
-  }) {
+  static ({Vector3 minimum, Vector3 maximum, Vector3 center, double radius})
+  _boundsOf(Iterable<MeshInstance> meshes) {
     final minimum = Vector3.all(double.infinity);
     final maximum = Vector3.all(double.negativeInfinity);
     var hasVertex = false;
@@ -70,21 +67,113 @@ class ModelLoader {
         'The model contains no visible mesh vertices.',
       );
     }
-    if (!aspectRatio.isFinite || aspectRatio <= 0) {
-      throw ArgumentError.value(aspectRatio, 'aspectRatio');
-    }
 
     final center = (minimum + maximum) * 0.5;
     final radius = (maximum - minimum).length * 0.5;
+    return (
+      minimum: minimum,
+      maximum: maximum,
+      center: center,
+      radius: radius,
+    );
+  }
+
+  static void _applyFrameCamera(
+    PerspectiveCamera camera,
+    ({Vector3 minimum, Vector3 maximum, Vector3 center, double radius}) bounds,
+    double aspectRatio,
+  ) {
     final verticalHalfFov = camera.verticalFieldOfView * math.pi / 360;
     final horizontalHalfFov = math.atan(
       math.tan(verticalHalfFov) * aspectRatio,
     );
     final limitingHalfFov = math.min(verticalHalfFov, horizontalHalfFov);
-    final distance = math.max(radius, 0.1) / math.sin(limitingHalfFov) * 1.2;
+    final distance =
+        math.max(bounds.radius, 0.1) / math.sin(limitingHalfFov) * 1.2;
 
-    camera.target.setFrom(center);
-    camera.position.setValues(center.x, center.y, center.z + distance);
+    camera.target.setFrom(bounds.center);
+    camera.position.setValues(
+      bounds.center.x,
+      bounds.center.y,
+      bounds.center.z + distance,
+    );
+  }
+
+  static void frameCamera(
+    PerspectiveCamera camera,
+    Iterable<MeshInstance> meshes, {
+    required double aspectRatio,
+  }) {
+    if (!aspectRatio.isFinite || aspectRatio <= 0) {
+      throw ArgumentError.value(aspectRatio, 'aspectRatio');
+    }
+
+    _applyFrameCamera(camera, _boundsOf(meshes), aspectRatio);
+  }
+
+  /// Automatically calls [frameCamera] only when [meshes] are not already
+  /// comfortably visible from [camera] (for example, when the camera sits
+  /// inside a huge model, outside the frustum, or far too close/far).
+  ///
+  /// Returns `true` if the camera was repositioned, or `false` if left as is.
+  static bool autoFrameCamera(
+    PerspectiveCamera camera,
+    Iterable<MeshInstance> meshes, {
+    required double aspectRatio,
+    double minCoverage = 0.05,
+    double maxCoverage = 2.0,
+  }) {
+    if (!aspectRatio.isFinite || aspectRatio <= 0) {
+      throw ArgumentError.value(aspectRatio, 'aspectRatio');
+    }
+
+    final bounds = _boundsOf(meshes);
+    final pos = camera.position;
+    final insideBounds =
+        pos.x >= bounds.minimum.x &&
+        pos.x <= bounds.maximum.x &&
+        pos.y >= bounds.minimum.y &&
+        pos.y <= bounds.maximum.y &&
+        pos.z >= bounds.minimum.z &&
+        pos.z <= bounds.maximum.z;
+
+    if (!insideBounds) {
+      final distance = (pos - bounds.center).length;
+      final viewProjection =
+          camera.projectionMatrix(aspectRatio) * camera.viewMatrix();
+      final clip = viewProjection.transform(
+        Vector4(bounds.center.x, bounds.center.y, bounds.center.z, 1),
+      );
+
+      if (clip.w > 0) {
+        final ndcX = clip.x / clip.w;
+        final ndcY = clip.y / clip.w;
+        final ndcZ = clip.z / clip.w;
+        final inView =
+            ndcX >= -1 &&
+            ndcX <= 1 &&
+            ndcY >= -1 &&
+            ndcY <= 1 &&
+            ndcZ >= 0 &&
+            ndcZ <= 1;
+
+        final verticalHalfFov = camera.verticalFieldOfView * math.pi / 360;
+        final horizontalHalfFov = math.atan(
+          math.tan(verticalHalfFov) * aspectRatio,
+        );
+        final limitingHalfFov = math.min(verticalHalfFov, horizontalHalfFov);
+        final coverage =
+            math.max(bounds.radius, 0.1) /
+            (distance * math.sin(limitingHalfFov));
+
+        if (inView && coverage >= minCoverage && coverage <= maxCoverage) {
+          return false;
+        }
+      }
+    }
+
+    _applyFrameCamera(camera, bounds, aspectRatio);
+    return true;
   }
 
   static String _extensionOf(String filePath) {

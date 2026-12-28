@@ -103,6 +103,9 @@ class PhysicsRunner {
                   options.continuousCollision)
               ? 1
               : 0
+          ..allowedDofs = options.motionType == PhysicsMotionType.static
+              ? 0
+              : _allowedDofsMask(options)
           ..friction = options.friction
           ..restitution = options.restitution
           ..linearDamping = options.linearDamping
@@ -110,6 +113,12 @@ class PhysicsRunner {
           ..gravityFactor = options.gravityFactor
           ..allowSleeping = options.allowSleeping
           ..enhancedInternalEdgeRemoval = true;
+        if (options.motionType != PhysicsMotionType.static) {
+          settings.ref
+            ..linearVelocity[0] = options.velocity.x
+            ..linearVelocity[1] = options.velocity.y
+            ..linearVelocity[2] = options.velocity.z;
+        }
         final body = jj_body_create(_world, shape, settings);
         if (body == 0) {
           throw StateError(
@@ -168,6 +177,8 @@ class PhysicsRunner {
         );
       }
       for (var i = 0; i < _bodies.length; i++) {
+        final binding = _bodies[i];
+        if (!binding.object.active) continue;
         final base = i * JJ_TRANSFORM_FLOATS;
         final rotation = Quaternion(
           transforms[base + 3],
@@ -175,7 +186,6 @@ class PhysicsRunner {
           transforms[base + 5],
           transforms[base + 6],
         );
-        final binding = _bodies[i];
         final options = binding.object.physics!;
         final positionOffset = _scaledOffset(
           options.positionOffset,
@@ -202,11 +212,23 @@ class PhysicsRunner {
       case PhysicsShapeType.sphere:
         final scale = object.scale;
         final radiusScale = math.max(scale.x, math.max(scale.y, scale.z));
-        final shape = JPH_SphereShape_Create(
+        final shape = JPH_SphereShape_Create(options.radius * radiusScale)
+            .cast<JPH_Shape>();
+        if (shape.address == 0) {
+          throw StateError('Jolt sphere shape could not be created.');
+        }
+        return shape;
+      case PhysicsShapeType.capsule:
+        final scale = object.scale;
+        final radiusScale = math.max(scale.x, scale.z);
+        // halfExtents.y saqlangan halfHeight qiymatini o'z ichiga oladi
+        final halfHeight = (options.halfExtents?.y ?? 0.5) * scale.y;
+        final shape = JPH_CapsuleShape_Create(
+          halfHeight,
           options.radius * radiusScale,
         ).cast<JPH_Shape>();
         if (shape.address == 0) {
-          throw StateError('Jolt sphere shape could not be created.');
+          throw StateError('Jolt capsule shape could not be created.');
         }
         return shape;
       case PhysicsShapeType.box:
@@ -244,9 +266,9 @@ class PhysicsRunner {
     PhysicsBodyOptions options,
   ) {
     final rootPosition = object.position;
-    final inverseRotationMatrix = Quaternion.copy(
-      object.rotation,
-    ).inverted().asRotationMatrix();
+    final inverseRotationMatrix = Quaternion.copy(object.rotation)
+        .inverted()
+        .asRotationMatrix();
     final localOffset = _scaledOffset(options.positionOffset, object.scale);
     final points = <Vector3>[];
     final triangleIndices = <(int, int, int)>[];
@@ -337,9 +359,7 @@ class PhysicsRunner {
     if (points.length > 65535) {
       // Sample evenly when high-poly models exceed Jolt's convex hull input limit.
       final stride = (points.length / 65535).ceil();
-      points = [
-        for (var i = 0; i < points.length; i += stride) points[i],
-      ];
+      points = [for (var i = 0; i < points.length; i += stride) points[i]];
     }
     if (points.length < 4) {
       throw ArgumentError('A dynamic mesh collider needs at least 4 vertices.');
@@ -401,11 +421,18 @@ class PhysicsRunner {
 
   Vector3 _scaledOffset(Vector3? offset, Vector3 scale) {
     if (offset == null) return Vector3.zero();
-    return Vector3(
-      offset.x * scale.x,
-      offset.y * scale.y,
-      offset.z * scale.z,
-    );
+    return Vector3(offset.x * scale.x, offset.y * scale.y, offset.z * scale.z);
+  }
+
+  int _allowedDofsMask(PhysicsBodyOptions options) {
+    var mask = 0;
+    if (!options.lockPosition.x) mask |= 0x01;
+    if (!options.lockPosition.y) mask |= 0x02;
+    if (!options.lockPosition.z) mask |= 0x04;
+    if (!options.lockRotation.x) mask |= 0x08;
+    if (!options.lockRotation.y) mask |= 0x10;
+    if (!options.lockRotation.z) mask |= 0x20;
+    return mask;
   }
 
   void dispose() {
@@ -414,6 +441,55 @@ class PhysicsRunner {
     _world = 0;
     _bodies.clear();
     _disposed = true;
+  }
+
+  /// [object] uchun joriy chiziqli tezlikni qaytaradi.
+  /// Fizika tanasi topilmasa `null` qaytaradi.
+  Vector3? getLinearVelocity(GameObject object) {
+    _ensureUsable();
+    if (_world == 0) return null;
+    final binding = _bodies
+        .where((b) => identical(b.object, object))
+        .firstOrNull;
+    if (binding == null) return null;
+    final physicsSystem = jj_world_joltc(_world);
+    if (physicsSystem.address == 0) return null;
+    final bodyInterface = JPH_PhysicsSystem_GetBodyInterface(physicsSystem);
+    if (bodyInterface.address == 0) return null;
+    final bodyIdLow = binding.bodyId & 0xFFFFFFFF;
+    final velPtr = calloc<JPH_Vec3>();
+    try {
+      JPH_BodyInterface_GetLinearVelocity(bodyInterface, bodyIdLow, velPtr);
+      return Vector3(velPtr.ref.x, velPtr.ref.y, velPtr.ref.z);
+    } finally {
+      calloc.free(velPtr);
+    }
+  }
+
+  /// [object] uchun chiziqli tezlikni [velocity] ga o'rnatadi.
+  /// Fizika tanasi topilmasa hech narsa qilmaydi.
+  void setLinearVelocity(GameObject object, Vector3 velocity) {
+    _ensureUsable();
+    if (_world == 0) return;
+    final binding = _bodies
+        .where((b) => identical(b.object, object))
+        .firstOrNull;
+    if (binding == null) return;
+    final physicsSystem = jj_world_joltc(_world);
+    if (physicsSystem.address == 0) return;
+    final bodyInterface = JPH_PhysicsSystem_GetBodyInterface(physicsSystem);
+    if (bodyInterface.address == 0) return;
+    final bodyIdLow = binding.bodyId & 0xFFFFFFFF;
+    final velPtr = calloc<JPH_Vec3>();
+    try {
+      velPtr.ref
+        ..x = velocity.x
+        ..y = velocity.y
+        ..z = velocity.z;
+      JPH_BodyInterface_SetLinearVelocity(bodyInterface, bodyIdLow, velPtr);
+    } finally {
+      calloc.free(velPtr);
+    }
   }
 }
 

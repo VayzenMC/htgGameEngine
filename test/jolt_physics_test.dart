@@ -237,6 +237,62 @@ void main() {
     expect(sphere.position.y, closeTo(1.0, 0.05));
     expect(Jolt.liveWorlds, 0);
   });
+
+  test('PhysicsRunner applies initial velocity from PhysicsBodyOptions', () {
+    final sphere = GameObject.sphere(
+      name: 'Projectile',
+      position: Vector3.zero(),
+      physics: PhysicsBodyOptions.sphere(
+        radius: 0.5,
+        velocity: Vector3(5, 0, 0),
+        gravityFactor: 0,
+        linearDamping: 0,
+        allowSleeping: false,
+      ),
+    );
+    final physics = PhysicsRunner()..add(sphere);
+    try {
+      for (var step = 0; step < 60; step++) {
+        physics.step(1 / 60);
+      }
+
+      expect(sphere.position.x, closeTo(5.0, 0.15));
+      expect(sphere.position.y, closeTo(0.0, 0.05));
+    } finally {
+      physics.dispose();
+    }
+    expect(Jolt.liveWorlds, 0);
+  });
+
+  test('PhysicsRunner respects lockPosition and lockRotation', () {
+    final floor = GameObject.plane(
+      scale: Vector3(20, 1, 20),
+      physics: PhysicsBodyOptions.plane(),
+    );
+    final lockedBox = GameObject.cube(
+      position: Vector3(0, 3, 0),
+      rotation: Quaternion.axisAngle(Vector3(0, 0, 1), 0.4),
+      physics: PhysicsBodyOptions.cube(
+        velocity: Vector3(4, 0, 0),
+        lockPosition: const PhysicsAxisLock(x: true, z: true),
+        lockRotation: const PhysicsAxisLock.all(),
+      ),
+    );
+    final physics = PhysicsRunner()..addAll([floor, lockedBox]);
+    try {
+      for (var step = 0; step < 120; step++) {
+        physics.step(1 / 60);
+      }
+
+      expect(lockedBox.position.x, closeTo(0.0, 1e-4));
+      expect(lockedBox.position.z, closeTo(0.0, 1e-4));
+      expect(lockedBox.position.y, lessThan(1.2));
+      expect(lockedBox.rotation.z, closeTo(Quaternion.axisAngle(Vector3(0, 0, 1), 0.4).z, 1e-4));
+    } finally {
+      physics.dispose();
+    }
+    expect(Jolt.liveWorlds, 0);
+  });
 }
 
 class _PhysicsTestWindow implements GraphicsWindow {

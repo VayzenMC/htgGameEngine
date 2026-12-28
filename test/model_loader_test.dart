@@ -15,6 +15,32 @@ void main() {
     expect(camera.position.z, greaterThan(camera.target.z));
   });
 
+  test('autoFrameCamera skips framing when visible and frames huge models', () {
+    final smallMesh = GraphicsObject.cube(size: 2, position: Vector3.zero());
+    final camera = PerspectiveCamera(
+      position: Vector3(0, 8, 11),
+      target: Vector3.zero(),
+      far: 100000,
+    );
+
+    final reframedSmall = ModelLoader.autoFrameCamera(
+      camera,
+      [smallMesh],
+      aspectRatio: 1.5,
+    );
+    expect(reframedSmall, isFalse);
+    expect(camera.position, Vector3(0, 8, 11));
+
+    final hugeMesh = GraphicsObject.cube(size: 2000, position: Vector3.zero());
+    final reframedHuge = ModelLoader.autoFrameCamera(
+      camera,
+      [hugeMesh],
+      aspectRatio: 1.5,
+    );
+    expect(reframedHuge, isTrue);
+    expect(camera.position.z, greaterThan(1000));
+  });
+
   test('model loading rejects unsupported extensions', () async {
     await expectLater(ModelLoader.load('model.obj'), throwsFormatException);
   });

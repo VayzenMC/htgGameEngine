@@ -302,6 +302,48 @@ class GraphicsObject extends MeshInstance {
     );
   }
 
+  factory GraphicsObject.capsule({
+    double radius = 0.5,
+    double halfHeight = 0.5,
+    int latitudeSegments = 8,
+    int longitudeSegments = 16,
+    ColorRgba color = ColorRgba.white,
+    Texture2D? texture,
+    double roughness = 1,
+    double metallic = 0,
+    Vector3? position,
+    Quaternion? rotation,
+    Vector3? scale,
+    bool visible = true,
+    bool castsShadow = true,
+    bool receivesShadow = true,
+    ShaderPreset shaderPreset = ShaderPreset.standard,
+    ShaderParameters shaderParameters = const ShaderParameters(),
+    String name = 'Capsule',
+  }) {
+    return GraphicsObject._(
+      geometry: MeshGeometry.capsule(
+        radius: radius,
+        halfHeight: halfHeight,
+        latitudeSegments: latitudeSegments,
+        longitudeSegments: longitudeSegments,
+      ),
+      name: name,
+      color: color,
+      texture: texture,
+      roughness: roughness,
+      metallic: metallic,
+      position: position,
+      rotation: rotation,
+      scale: scale,
+      visible: visible,
+      castsShadow: castsShadow,
+      receivesShadow: receivesShadow,
+      shaderPreset: shaderPreset,
+      shaderParameters: shaderParameters,
+    );
+  }
+
   factory GraphicsObject.grid({
     double width = 10,
     double depth = 10,

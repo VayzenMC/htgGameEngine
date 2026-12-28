@@ -314,6 +314,113 @@ class MeshGeometry {
     }
     return MeshGeometry(vertices: vertices, indices: indices, name: 'Sphere');
   }
+
+  /// Capsule: ikki hemisfera va bir silindrik qism.
+  /// [radius] — kapsula radiusi, [halfHeight] — silindr qismining yarmi.
+  /// Jami balandlik = 2 * (radius + halfHeight).
+  static MeshGeometry capsule({
+    double radius = 0.5,
+    double halfHeight = 0.5,
+    int latitudeSegments = 8,
+    int longitudeSegments = 16,
+  }) {
+    _checkPositive(radius, 'radius');
+    _checkPositive(halfHeight, 'halfHeight');
+    if (latitudeSegments < 2 || longitudeSegments < 3) {
+      throw ArgumentError('Capsule segment counts must be at least 2/3.');
+    }
+
+    final vertices = <MeshVertex>[];
+    final indices = <int>[];
+
+    void addCap({required double yOffset, required bool isTop}) {
+      final sign = isTop ? 1.0 : -1.0;
+      // latitudeSegments rows from pole to equator
+      for (var lat = 0; lat <= latitudeSegments; lat++) {
+        final v = lat / latitudeSegments;
+        // theta goes from 0 (pole) to pi/2 (equator)
+        final theta = v * math.pi / 2;
+        for (var lon = 0; lon <= longitudeSegments; lon++) {
+          final u = lon / longitudeSegments;
+          final phi = u * math.pi * 2;
+          final sinTheta = math.sin(theta);
+          final cosTheta = math.cos(theta);
+          final sinPhi = math.sin(phi);
+          final cosPhi = math.cos(phi);
+          final nx = -cosPhi * sinTheta;
+          final ny = sign * cosTheta;
+          final nz = sinPhi * sinTheta;
+          final px = nx * radius;
+          final py = sign * (halfHeight + cosTheta * radius);
+          final pz = nz * radius;
+          vertices.add(
+            MeshVertex(
+              position: Vector3(px, py, pz),
+              normal: Vector3(nx, ny, nz),
+              uv: Vector2(u, v),
+            ),
+          );
+        }
+      }
+    }
+
+    final topStart = vertices.length;
+    addCap(yOffset: halfHeight, isTop: true);
+    final bottomStart = vertices.length;
+    addCap(yOffset: -halfHeight, isTop: false);
+
+    final row = longitudeSegments + 1;
+
+    void addCapIndices(int base) {
+      for (var lat = 0; lat < latitudeSegments; lat++) {
+        for (var lon = 0; lon < longitudeSegments; lon++) {
+          final a = base + lat * row + lon;
+          final b = a + row;
+          indices.addAll([a, b, a + 1]);
+          indices.addAll([b, b + 1, a + 1]);
+        }
+      }
+    }
+
+    addCapIndices(topStart);
+    addCapIndices(bottomStart);
+
+    // Silindr qismi: ikki hemisphere'ning ekvatorlari orasida
+    final cylSegments = longitudeSegments;
+    final cylStart = vertices.length;
+    for (var i = 0; i <= cylSegments; i++) {
+      final u = i / cylSegments;
+      final phi = u * math.pi * 2;
+      final nx = -math.cos(phi);
+      final nz = math.sin(phi);
+      // top ring
+      vertices.add(
+        MeshVertex(
+          position: Vector3(nx * radius, halfHeight, nz * radius),
+          normal: Vector3(nx, 0, nz),
+          uv: Vector2(u, 0),
+        ),
+      );
+      // bottom ring
+      vertices.add(
+        MeshVertex(
+          position: Vector3(nx * radius, -halfHeight, nz * radius),
+          normal: Vector3(nx, 0, nz),
+          uv: Vector2(u, 1),
+        ),
+      );
+    }
+    for (var i = 0; i < cylSegments; i++) {
+      final a = cylStart + i * 2;
+      final b = a + 1;
+      final c = a + 2;
+      final d = a + 3;
+      indices.addAll([a, b, c]);
+      indices.addAll([b, d, c]);
+    }
+
+    return MeshGeometry(vertices: vertices, indices: indices, name: 'Capsule');
+  }
 }
 
 void _checkPositive(double value, String name) {

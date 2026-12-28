@@ -1,4 +1,4 @@
-import 'package:htg/core/free_camera.dart';
+import 'package:htg/scripts/free_camera.dart';
 import 'package:htg/core/game_object.dart';
 import 'package:htg/core/game_scene.dart';
 import 'package:htg/core/physics/jolt_physics_binding.dart';
@@ -48,7 +48,10 @@ class PhysicsMap {
         target: Vector3(0, 2, 0),
         far: 1000,
       );
-      final freeCamera = FreeCameraController();
+      scene
+        ..camera = camera
+        ..window = window;
+
       final timer = Stopwatch()..start();
       var previousFrame = timer.elapsed;
       var reportElapsed = 0.0;
@@ -60,14 +63,9 @@ class PhysicsMap {
         final deltaSeconds =
             frameTime.inMicroseconds / Duration.microsecondsPerSecond;
         previousFrame = now;
+        final clampedDt = deltaSeconds.clamp(0, 0.1).toDouble();
 
-        if (freeCamera.update(
-          camera,
-          window,
-          deltaSeconds.clamp(0, 0.1).toDouble(),
-        )) {
-          break;
-        }
+        if (freeCameraController(scene, clampedDt)) break;
 
         ScaneObjectLoopedRun(scene, deltaSeconds);
         physics.step(deltaSeconds);

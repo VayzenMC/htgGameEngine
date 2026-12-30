@@ -37,6 +37,7 @@ class PhysicsBodyOptions {
     double linearDamping = 0.05,
     double angularDamping = 0.2,
     double gravityFactor = 1,
+    double mass = 0,
     bool allowSleeping = true,
     bool continuousCollision = true,
   }) {
@@ -54,6 +55,7 @@ class PhysicsBodyOptions {
       linearDamping: linearDamping,
       angularDamping: angularDamping,
       gravityFactor: gravityFactor,
+      mass: mass,
       allowSleeping: allowSleeping,
       continuousCollision: continuousCollision,
     );
@@ -73,6 +75,7 @@ class PhysicsBodyOptions {
     double linearDamping = 0.05,
     double angularDamping = 0.2,
     double gravityFactor = 1,
+    double mass = 0,
     bool allowSleeping = true,
     bool continuousCollision = false,
   }) {
@@ -97,6 +100,7 @@ class PhysicsBodyOptions {
       linearDamping: linearDamping,
       angularDamping: angularDamping,
       gravityFactor: gravityFactor,
+      mass: mass,
       allowSleeping: allowSleeping,
       continuousCollision: continuousCollision,
     );
@@ -112,6 +116,7 @@ class PhysicsBodyOptions {
     double linearDamping = 0.05,
     double angularDamping = 0.2,
     double gravityFactor = 1,
+    double mass = 0,
     bool allowSleeping = true,
     bool continuousCollision = true,
   }) => PhysicsBodyOptions.mesh(
@@ -124,6 +129,7 @@ class PhysicsBodyOptions {
     linearDamping: linearDamping,
     angularDamping: angularDamping,
     gravityFactor: gravityFactor,
+    mass: mass,
     allowSleeping: allowSleeping,
     continuousCollision: continuousCollision,
   );
@@ -138,6 +144,7 @@ class PhysicsBodyOptions {
     this.linearDamping = 0.05,
     this.angularDamping = 0.2,
     this.gravityFactor = 1,
+    this.mass = 0,
     this.allowSleeping = true,
     this.continuousCollision = true,
     Vector3? positionOffset,
@@ -163,6 +170,7 @@ class PhysicsBodyOptions {
     this.linearDamping = 0.05,
     this.angularDamping = 0.2,
     this.gravityFactor = 1,
+    this.mass = 0,
     this.allowSleeping = true,
     this.continuousCollision = true,
   }) : shape = PhysicsShapeType.box,
@@ -195,6 +203,7 @@ class PhysicsBodyOptions {
     this.linearDamping = 0.05,
     this.angularDamping = 0.2,
     this.gravityFactor = 1,
+    this.mass = 0,
     this.allowSleeping = true,
     this.continuousCollision = true,
   }) : shape = PhysicsShapeType.sphere,
@@ -224,6 +233,7 @@ class PhysicsBodyOptions {
     this.linearDamping = 0.05,
     this.angularDamping = 0.2,
     this.gravityFactor = 1,
+    this.mass = 0,
     this.allowSleeping = true,
     this.continuousCollision = true,
   }) : shape = PhysicsShapeType.capsule,
@@ -257,6 +267,12 @@ class PhysicsBodyOptions {
   final bool allowSleeping;
   final bool continuousCollision;
 
+  /// Jismning massasi (kg).
+  ///
+  /// `0` yoki manfiy bo'lsa Jolt massani shape geometriyasidan
+  /// avtomatik hisoblaydi (zichlik = 1000 kg/m³).
+  final double mass;
+
   void _validateMaterial() {
     final offset = positionOffset;
     if (offset != null &&
@@ -288,6 +304,9 @@ class PhysicsBodyOptions {
     }
     if (!gravityFactor.isFinite) {
       throw ArgumentError.value(gravityFactor, 'gravityFactor');
+    }
+    if (!mass.isFinite) {
+      throw ArgumentError.value(mass, 'mass');
     }
   }
 }

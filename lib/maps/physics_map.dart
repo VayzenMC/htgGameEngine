@@ -1,28 +1,14 @@
-import 'package:htg/scripts/free_camera.dart';
 import 'package:htg/core/game_object.dart';
-import 'package:htg/core/game_scene.dart';
 import 'package:htg/core/physics/jolt_physics_binding.dart';
 import 'package:htg/core/physics/physics_runner.dart';
+import 'package:htg/maps/base_game_scene.dart';
+import 'package:htg/scripts/free_camera.dart';
 import 'package:htg_grahp/htg_grahp.dart';
 import 'package:vector_math/vector_math_64.dart';
 
-class PhysicsMap {
-  final windowTitle = 'HTG - Jolt fizika sinovi';
-  final windowWidth = 900;
-  final windowHeight = 600;
-
-  Future<void> run(GraphicsWindow window) async {
-    final ground = GameObject.plane(
-      name: 'Ground',
-      scale: Vector3(20, 1, 20),
-      color: const ColorRgba(0.16, 0.19, 0.24),
-      physics: PhysicsBodyOptions.box(
-        halfExtents: Vector3(0.5, 0.5, 0.5),
-        positionOffset: Vector3(0, -0.5, 0),
-        motionType: PhysicsMotionType.static,
-      ),
-    );
-    final ball = GameObject.sphere(
+class PhysicsMap extends BaseGameScene {
+  PhysicsMap() {
+    _ball = GameObject.sphere(
       name: 'Ball',
       color: const ColorRgba(0.95, 0.3, 0.12),
       position: Vector3(0, 5, 0),
@@ -35,65 +21,66 @@ class PhysicsMap {
         allowSleeping: false,
       ),
     );
-    final scene = GameScene(objects: [ground, ball]);
-    final physics = PhysicsRunner();
-    try {
-      physics
-        ..add(ground)
-        ..add(ball);
-      print('Jolt Physics ${JoltPhysicsBinding.version} ishga tushdi.');
+    scene.objects.addAll([
+      GameObject.plane(
+        name: 'Ground',
+        scale: Vector3(20, 1, 20),
+        color: const ColorRgba(0.16, 0.19, 0.24),
+        physics: PhysicsBodyOptions.box(
+          halfExtents: Vector3(0.5, 0.5, 0.5),
+          positionOffset: Vector3(0, -0.5, 0),
+          motionType: PhysicsMotionType.static,
+        ),
+      ),
+      _ball,
+    ]);
+  }
 
-      final camera = PerspectiveCamera(
-        position: Vector3(9, 7, 11),
-        target: Vector3(0, 2, 0),
-        far: 1000,
-      );
-      scene
-        ..camera = camera
-        ..window = window;
+  @override
+  String get windowTitle => 'HTG - Jolt fizika sinovi';
+  @override
+  int get windowWidth => 900;
+  @override
+  int get windowHeight => 600;
 
-      final timer = Stopwatch()..start();
-      var previousFrame = timer.elapsed;
-      var reportElapsed = 0.0;
+  @override
+  PerspectiveCamera get camera => PerspectiveCamera(
+    position: Vector3(9, 7, 11),
+    target: Vector3(0, 2, 0),
+    far: 1000,
+  );
 
-      ScaneObjectRun(scene);
-      while (window.pumpEvents()) {
-        final now = timer.elapsed;
-        final frameTime = now - previousFrame;
-        final deltaSeconds =
-            frameTime.inMicroseconds / Duration.microsecondsPerSecond;
-        previousFrame = now;
-        final clampedDt = deltaSeconds.clamp(0, 0.1).toDouble();
+  late final GameObject _ball;
+  var _reportElapsed = 0.0;
 
-        if (freeCameraController(scene, clampedDt)) break;
+  @override
+  Future<void> onInit(PhysicsRunner physics) async {
+    print('Jolt Physics ${JoltPhysicsBinding.version} ishga tushdi.');
+  }
 
-        ScaneObjectLoopedRun(scene, deltaSeconds);
-        physics.step(deltaSeconds);
-        reportElapsed += deltaSeconds;
+  @override
+  bool onFixedStep(double clampedDt) => freeCameraController(scene, clampedDt);
 
-        await window.render(
-          scene: scene.renderScene(
-            ambientLight: const AmbientLight(
-              color: ColorRgba(0.72, 0.78, 0.9),
-              intensity: 0.3,
-            ),
-            directionalLight: DirectionalLight(
-              color: const ColorRgba(1, 0.92, 0.78),
-              intensity: 1.2,
-            ),
-            background: const ColorRgba(0.04, 0.06, 0.1),
-          ),
-          camera: camera,
-        );
-
-        if (reportElapsed >= 1) {
-          print('Shar balandligi: ${ball.position.y.toStringAsFixed(2)} m');
-          reportElapsed = 0;
-        }
-        await Future<void>.delayed(Duration.zero);
-      }
-    } finally {
-      physics.dispose();
+  @override
+  void onFrame(double deltaSeconds) {
+    _reportElapsed += deltaSeconds;
+    if (_reportElapsed >= 1) {
+      print('Shar balandligi: ${_ball.position.y.toStringAsFixed(2)} m');
+      _reportElapsed = 0;
     }
   }
+
+  @override
+  SceneRenderConfig renderConfig(double time) => SceneRenderConfig(
+    background: const ColorRgba(0.04, 0.06, 0.1),
+    ambientLight: const AmbientLight(
+      color: ColorRgba(0.72, 0.78, 0.9),
+      intensity: 0.3,
+    ),
+    directionalLight: DirectionalLight(
+      color: const ColorRgba(1, 0.92, 0.78),
+      intensity: 1.2,
+    ),
+    time: time,
+  );
 }

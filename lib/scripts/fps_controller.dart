@@ -2,20 +2,20 @@ import 'dart:ffi';
 import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
+import 'package:get_it/get_it.dart';
 import 'package:htg/core/game_object.dart';
 import 'package:htg/core/game_scene.dart';
+import 'package:htg/core/input.dart';
 import 'package:htg/core/physics/physics_runner.dart';
 import 'package:htg_grahp/htg_grahp.dart';
 import 'package:vector_math/vector_math_64.dart';
 import 'package:win32/win32.dart' as win32;
 
-// Har bir chaqiruv o'rtasida saqlanadigan holatlar.
-// Key — sahna + player juftligi (bir xaritada bir nechta player bo'lsa ham ishlaydi).
+// Har bir (scene, player) juftligi uchun holat.
 final _states = <_FpsKey, _FpsState>{};
 
-/// Birinchi shaxs kamera boshqaruvi (FPS).
+/// Birinchi shaxs FPS kamera boshqaruvi.
 ///
-/// Oddiy top-level funksiya — class yo'q, instance yo'q.
 /// [scriptFixedLoop] lambdasi ichida chaqiriladi:
 ///
 /// ```dart
@@ -23,20 +23,11 @@ final _states = <_FpsKey, _FpsState>{};
 ///   fpsController(
 ///     object, dt, getIt,
 ///     scene: scene,
-///     physics: physics,       // ixtiyoriy
-///     shouldExitRef: exitFlag, // ixtiyoriy
+///     physics: physics,
+///     shouldExitRef: exitFlag,
 ///   );
-/// }
+/// },
 /// ```
-///
-/// [scene]      — sahna (kamera va window manzili).
-/// [physics]    — Jolt fizika runner; null bo'lsa harakatni to'g'ridan-to'g'ri pozitsiyaga qo'shadi.
-/// [shouldExitRef] — ESC bosilganda `true` qilib beriladigan `_Ref<bool>` obyelkti.
-/// [moveSpeed]  — m/s.
-/// [sprintMultiplier] — Shift bosilganda tezlik ko'paytmasi.
-/// [lookSensitivity] — radian/piksel.
-/// [jumpImpulse]— sakrash vertikal tezligi (m/s).
-/// [eyeHeight]  — kamera ko'zining player pastidan balandligi (m).
 void fpsController(
   GameObject player,
   double dt,
@@ -49,16 +40,21 @@ void fpsController(
   double lookSensitivity = 0.0025,
   double jumpImpulse = 5.0,
   double eyeHeight = 0.9,
+  double stepHeight = 0.0,
 }) {
   final window = scene.window;
   final camera = scene.camera;
   if (window == null || camera == null) return;
-
   if (!window.isFocused) {
     _stateOf(scene, player)._mouseLookActive = false;
     return;
   }
-  if (window.isKeyDown(win32.VK_ESCAPE)) {
+
+  final input = (getIt is GetIt && getIt.isRegistered<Input>())
+      ? getIt<Input>()
+      : Input(window);
+
+  if (input.keyDown(Key.escape)) {
     if (shouldExitRef != null) shouldExitRef.value = true;
     return;
   }
@@ -69,7 +65,7 @@ void fpsController(
   // --- Sichqoncha ---
   final windowHandle = win32.GetForegroundWindow();
   var mouseDelta = Vector2.zero();
-  if (window.isKeyDown(win32.VK_RBUTTON)) {
+  if (input.keyDown(Key.mouseRight)) {
     if (st._mouseLookActive) {
       mouseDelta = _readMouseDelta(windowHandle);
     } else {
@@ -87,74 +83,98 @@ void fpsController(
 
   final sinYaw = math.sin(st._yaw);
   final cosYaw = math.cos(st._yaw);
-  final sinPitch = math.sin(st._pitch);
-  final cosPitch = math.cos(st._pitch);
-
-  final forward = Vector3(sinYaw * cosPitch, sinPitch, -cosYaw * cosPitch);
+  final forward = Vector3(
+    sinYaw * math.cos(st._pitch),
+    math.sin(st._pitch),
+    -cosYaw * math.cos(st._pitch),
+  );
   final flatForward = Vector3(sinYaw, 0, -cosYaw)..normalize();
   final right = Vector3(cosYaw, 0, sinYaw);
 
-  // Kamera pozitsiyasini player ustiga qo'yamiz
   camera.position.setFrom(player.position + Vector3(0, eyeHeight, 0));
   camera.target.setFrom(camera.position + forward);
 
+  final sprinting = input.keyDown(Key.shift);
+  final speed = moveSpeed * (sprinting ? sprintMultiplier : 1.0);
+
   if (physics == null) {
-    // --- Fizikasiz harakat ---
+    // Fizikasiz harakat
     final movement = Vector3.zero();
-    if (window.isKeyDown(win32.VK_W)) movement.add(flatForward);
-    if (window.isKeyDown(win32.VK_S)) movement.sub(flatForward);
-    if (window.isKeyDown(win32.VK_D)) movement.add(right);
-    if (window.isKeyDown(win32.VK_A)) movement.sub(right);
-    if (window.isKeyDown(win32.VK_SPACE)) movement.y += 1;
-    if (window.isKeyDown(win32.VK_CONTROL)) movement.y -= 1;
+    if (input.keyDown(Key.w)) movement.add(flatForward);
+    if (input.keyDown(Key.s)) movement.sub(flatForward);
+    if (input.keyDown(Key.d)) movement.add(right);
+    if (input.keyDown(Key.a)) movement.sub(right);
+    if (input.keyDown(Key.space)) movement.y += 1;
+    if (input.keyDown(Key.ctrl)) movement.y -= 1;
     if (movement.length2 > 0) {
       movement.normalize();
-      final speed =
-          moveSpeed *
-          (window.isKeyDown(win32.VK_SHIFT) ? sprintMultiplier : 1.0) *
-          dt;
-      player.position = player.position + movement * speed;
+      player.position = player.position + movement * (speed * dt);
     }
     return;
   }
 
-  // --- Fizika bilan harakat ---
-  final speed =
-      moveSpeed * (window.isKeyDown(win32.VK_SHIFT) ? sprintMultiplier : 1.0);
+  // Fizika bilan harakat
   final moveDir = Vector3.zero();
-  if (window.isKeyDown(win32.VK_W)) moveDir.add(flatForward);
-  if (window.isKeyDown(win32.VK_S)) moveDir.sub(flatForward);
-  if (window.isKeyDown(win32.VK_D)) moveDir.add(right);
-  if (window.isKeyDown(win32.VK_A)) moveDir.sub(right);
+  if (input.keyDown(Key.w)) moveDir.add(flatForward);
+  if (input.keyDown(Key.s)) moveDir.sub(flatForward);
+  if (input.keyDown(Key.d)) moveDir.add(right);
+  if (input.keyDown(Key.a)) moveDir.sub(right);
 
-  final targetXZ = moveDir.length2 > 0
-      ? (moveDir..normalize()) * speed
-      : Vector3.zero();
-  final currentVel = physics.getLinearVelocity(player);
-  if (currentVel != null) {
-    physics.setLinearVelocity(
-      player,
-      Vector3(targetXZ.x, currentVel.y, targetXZ.z),
-    );
+  final isMoving = moveDir.length2 > 0;
+  final targetXZ = isMoving ? (moveDir..normalize()) * speed : Vector3.zero();
+  final vel = physics.getLinearVelocity(player);
+  if (vel != null) {
+    var vy = vel.y;
+
+    // --- Step climbing ---
+    // Raycast bilan ishlaydi: harakat yo'nalishida kapsula radiusiga teng
+    // masofada, stepHeight balandligidan ray otiladi. To'siq aniqlansa —
+    // bir step uchun yuqoriga tezlik beriladi. Havoda (vel.y > 1.0) yoki
+    // tushayotganda (vel.y < -1.0) ishlamaydi.
+    if (stepHeight > 0 && isMoving && vel.y > -1.0 && vel.y < 1.0) {
+      final capsuleRadius = (player.physics?.shape == PhysicsShapeType.capsule
+          ? player.physics!.radius
+          : 0.5);
+      final rayOrigin = player.position + Vector3(0, stepHeight * 0.5, 0);
+      final hit = physics.raycast(
+        rayOrigin,
+        targetXZ.normalized(),
+        capsuleRadius + 0.15,
+        ignore: player,
+      );
+      if (hit != null) {
+        vy = stepHeight / dt;
+      }
+    }
+
+    physics.setLinearVelocity(player, Vector3(targetXZ.x, vy, targetXZ.z));
   }
 
-  // Sakrash — faqat yerda turganda (vertikal tezlik kichik)
-  if (window.isKeyDown(win32.VK_SPACE)) {
-    final vel = physics.getLinearVelocity(player);
-    if (vel != null && vel.y.abs() < 0.5) {
-      physics.setLinearVelocity(player, Vector3(vel.x, jumpImpulse, vel.z));
+  // --- Sakrash ---
+  // v.y < 1.0: yuqoriga tez uchib ketmayapti (yerda yoki tushayapti).
+  // Cooldown: bir marta bosishda bir marta sakranadi.
+  if (input.keyDown(Key.space)) {
+    final v = physics.getLinearVelocity(player);
+    if (v != null && v.y < 1.0 && st._canJump) {
+      st._canJump = false;
+      st._jumpCooldown = 0.3;
+      physics.setLinearVelocity(player, Vector3(v.x, jumpImpulse, v.z));
     }
   }
+
+  // Cooldown sanagich
+  if (!st._canJump) {
+    st._jumpCooldown -= dt;
+    if (st._jumpCooldown <= 0) st._canJump = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Ichki yordamchilar
+// Ichki holat
 // ---------------------------------------------------------------------------
 
-_FpsState _stateOf(GameScene scene, GameObject player) {
-  final key = _FpsKey(scene, player);
-  return _states.putIfAbsent(key, _FpsState.new);
-}
+_FpsState _stateOf(GameScene scene, GameObject player) =>
+    _states.putIfAbsent(_FpsKey(scene, player), _FpsState.new);
 
 class _FpsKey {
   _FpsKey(this.scene, this.player);
@@ -162,10 +182,8 @@ class _FpsKey {
   final GameObject player;
 
   @override
-  bool operator ==(Object other) =>
-      other is _FpsKey &&
-      identical(other.scene, scene) &&
-      identical(other.player, player);
+  bool operator ==(Object o) =>
+      o is _FpsKey && identical(o.scene, scene) && identical(o.player, player);
 
   @override
   int get hashCode =>
@@ -177,6 +195,8 @@ class _FpsState {
   bool _initialized = false;
   double _yaw = 0.0;
   double _pitch = 0.0;
+  bool _canJump = true;
+  double _jumpCooldown = 0.0;
 
   void _initYawPitch(PerspectiveCamera camera) {
     if (_initialized) return;
@@ -190,6 +210,10 @@ class _FpsState {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Sichqoncha yordamchilari (win32 faqat shu yerda)
+// ---------------------------------------------------------------------------
+
 Vector2 _readMouseDelta(win32.HWND windowHandle) {
   final rect = calloc.allocate<win32.RECT>(sizeOf<win32.RECT>());
   final point = calloc.allocate<win32.POINT>(sizeOf<win32.POINT>());
@@ -199,14 +223,14 @@ Vector2 _readMouseDelta(win32.HWND windowHandle) {
       ..x = (rect.ref.right - rect.ref.left) ~/ 2
       ..y = (rect.ref.bottom - rect.ref.top) ~/ 2;
     win32.ClientToScreen(windowHandle, point);
-    final centerX = point.ref.x;
-    final centerY = point.ref.y;
+    final cx = point.ref.x;
+    final cy = point.ref.y;
     win32.GetCursorPos(point);
     final delta = Vector2(
-      (point.ref.x - centerX).toDouble(),
-      (point.ref.y - centerY).toDouble(),
+      (point.ref.x - cx).toDouble(),
+      (point.ref.y - cy).toDouble(),
     );
-    if (delta.x != 0 || delta.y != 0) win32.SetCursorPos(centerX, centerY);
+    if (delta.x != 0 || delta.y != 0) win32.SetCursorPos(cx, cy);
     return delta;
   } finally {
     calloc.free(point);
@@ -230,19 +254,14 @@ void _centerCursor(win32.HWND windowHandle) {
   }
 }
 
-/// ESC yoki boshqa chiqish signali uchun oddiy ref obyelkti.
-///
-/// ```dart
-/// final exitFlag = makeShouldExit();
-/// // lambda ichida:
-/// shouldExitRef: exitFlag,
-/// // loop ichida:
-/// if (exitFlag.value) break;
-/// ```
+// ---------------------------------------------------------------------------
+// Chiqish flagi
+// ---------------------------------------------------------------------------
+
+/// ESC bosilganda `true` bo'ladigan oddiy wrapper.
 class ShouldExitRef {
   ShouldExitRef(this.value);
   bool value;
 }
 
-/// [fpsController] da ishlatiladigan [ShouldExitRef] ni yaratish uchun.
 ShouldExitRef makeShouldExit() => ShouldExitRef(false);

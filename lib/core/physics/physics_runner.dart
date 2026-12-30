@@ -48,6 +48,9 @@ class PhysicsRunner {
     return true;
   }
 
+  bool contains(GameObject object) =>
+      _bodies.any((b) => identical(b.object, object));
+
   void add(GameObject object) {
     _ensureUsable();
     final options = object.physics;
@@ -441,6 +444,86 @@ class PhysicsRunner {
     _world = 0;
     _bodies.clear();
     _disposed = true;
+  }
+
+  /// [object] ning jismoniy tanasi markazining pozitsiyasini [position] ga
+  /// o'rnatadi. Jism faollashtiriladi.
+  /// Fizika tanasi topilmasa hech narsa qilmaydi.
+  void setPosition(GameObject object, Vector3 position) {
+    _ensureUsable();
+    if (_world == 0) return;
+    final binding = _bodies
+        .where((b) => identical(b.object, object))
+        .firstOrNull;
+    if (binding == null) return;
+    final physicsSystem = jj_world_joltc(_world);
+    if (physicsSystem.address == 0) return;
+    final bodyInterface = JPH_PhysicsSystem_GetBodyInterface(physicsSystem);
+    if (bodyInterface.address == 0) return;
+    final bodyIdLow = binding.bodyId & 0xFFFFFFFF;
+    final posPtr = calloc<JPH_Vec3>();
+    try {
+      posPtr.ref
+        ..x = position.x
+        ..y = position.y
+        ..z = position.z;
+      JPH_BodyInterface_SetPosition(
+        bodyInterface,
+        bodyIdLow,
+        posPtr,
+        JPH_Activation.JPH_Activation_Activate,
+      );
+    } finally {
+      calloc.free(posPtr);
+    }
+  }
+
+  /// [origin] dan [direction] bo'yicha [length] uzunlikda ray otadi.
+  /// [ignore] berilsa o'sha jismni o'tkazib yuboradi.
+  /// Birinchi to'siq masofasini (0.0–[length]) qaytaradi; miss bo'lsa `null`.
+  double? raycast(
+    Vector3 origin,
+    Vector3 direction,
+    double length, {
+    GameObject? ignore,
+  }) {
+    _ensureUsable();
+    if (_world == 0) return null;
+    final ignoreId = ignore != null
+        ? (_bodies
+                  .where((b) => identical(b.object, ignore))
+                  .firstOrNull
+                  ?.bodyId ??
+              0)
+        : 0;
+    final originPtr = calloc<Float>(3);
+    final dirPtr = calloc<Float>(3);
+    final hitPtr = calloc<JJ_Hit>();
+    try {
+      originPtr[0] = origin.x;
+      originPtr[1] = origin.y;
+      originPtr[2] = origin.z;
+      final norm = direction.normalized() * length;
+      dirPtr[0] = norm.x;
+      dirPtr[1] = norm.y;
+      dirPtr[2] = norm.z;
+      final count = jj_raycast(
+        _world,
+        originPtr,
+        dirPtr,
+        0xFFFF,
+        ignoreId,
+        0,
+        hitPtr,
+        1,
+      );
+      if (count <= 0) return null;
+      return hitPtr.ref.fraction * length;
+    } finally {
+      calloc.free(originPtr);
+      calloc.free(dirPtr);
+      calloc.free(hitPtr);
+    }
   }
 
   /// [object] uchun joriy chiziqli tezlikni qaytaradi.

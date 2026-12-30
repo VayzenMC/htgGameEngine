@@ -2,7 +2,6 @@
 
 Sof Dart'da yozilgan 3D o'yin dvijoki. Rendering uchun `htg_grahp` (wgpu ustida),
 fizika uchun `just_jolt` (Jolt Physics 5.6.0 ustida) ishlatiladi.
-Sahna boshqaruvi, GameObject tizimi, skriptlar va kamera — root loyihada.
 
 ---
 
@@ -13,7 +12,7 @@ Sahna boshqaruvi, GameObject tizimi, skriptlar va kamera — root loyihada.
 | Dart SDK | `^3.13.5` |
 | Rust toolchain | stable (wgpu uchun) |
 | MSVC C++ Build Tools | VS 2022 yoki 2019 (Jolt uchun) |
-| OS | Windows (win32 API ishlatiladi) |
+| OS | Windows |
 
 ---
 
@@ -22,26 +21,29 @@ Sahna boshqaruvi, GameObject tizimi, skriptlar va kamera — root loyihada.
 ```
 htg/
 ├── bin/
-│   └── main.dart               # Kirish nuqtasi — xaritani ishga tushiradi
+│   └── main.dart                    # Kirish nuqtasi
 ├── lib/
+│   ├── htg.dart                     # Asosiy eksportlar
 │   ├── core/
-│   │   ├── game_object.dart    # GameObject, PhysicsBodyOptions, primitiv factory'lar
-│   │   ├── game_scene.dart     # GameScene, skript runner funksiyalari
+│   │   ├── game_object.dart         # GameObject, PhysicsBodyOptions
+│   │   ├── game_scene.dart          # GameScene, skript runner funksiyalari
+│   │   ├── input.dart               # Input, Key
 │   │   └── physics/
-│   │       ├── physics_runner.dart        # Jolt world, fixed-step simulyatsiya
-│   │       └── jolt_physics_binding.dart  # Jolt init va versiya
+│   │       ├── physics_runner.dart  # Jolt simulyatsiyasi
+│   │       └── jolt_physics_binding.dart
 │   ├── maps/
-│   │   ├── fps_test.dart       # FPS o'yinchi sinovi xaritasi
-│   │   ├── defould_map.dart    # Standart demo xaritasi
-│   │   ├── game_map.dart       # Grafik demo (model spawn bilan)
-│   │   ├── physics_map.dart    # Fizika sinovi (sakraydigan shar)
-│   │   └── game_map.dart
+│   │   ├── base_game_scene.dart     # Barcha xaritalar uchun baza
+│   │   ├── fps_test.dart            # FPS sinovi xaritasi
+│   │   ├── defould_map.dart         # Standart demo
+│   │   ├── game_map.dart            # Grafik demo
+│   │   └── physics_map.dart         # Fizika sinovi
 │   └── scripts/
-│       ├── fps_controller.dart  # FPS kamera boshqaruvi (top-level funksiya)
-│       └── free_camera.dart     # Erkin uchar kamera (top-level funksiya)
+│       ├── fps_controller.dart      # FPS kamera (top-level funksiya)
+│       ├── free_camera.dart         # Erkin kamera (top-level funksiya)
+│       └── object_spawner.dart      # Raycast asosida obyekt spawn qiluvchi
 └── packages/
-    ├── htg_grahp/              # GPU grafik kutubxonasi (wgpu)
-    └── just_jolt/              # Jolt Physics Dart bog'lamalari
+    ├── htg_grahp/                   # GPU grafik kutubxonasi
+    └── just_jolt/                   # Jolt Physics Dart bog'lamalari
 ```
 
 ---
@@ -53,17 +55,7 @@ dart run
 ```
 
 Birinchi ishga tushirishda Rust (wgpu) va C++ (Jolt) manbalari kompilyatsiya
-qilinadi. Kesh `.dart_tool` ichida saqlanadi — keyingi ishga tushirishlarda
-faqat o'zgargan native manba qayta yig'iladi.
-
-Hozirgi aktiv xarita `bin/main.dart` da tanlanadi:
-
-```dart
-map = locator<FpsTest>();   // FPS sinovi
-// map = locator<GameMap>(); // grafik demo
-// map = locator<DefouldMap>(); // standart demo
-// map = locator<PhysicsMap>(); // fizika sinovi
-```
+qilinadi. Kesh `.dart_tool` ichida saqlanadi.
 
 ### Tayyor executable yig'ish
 
@@ -71,523 +63,549 @@ map = locator<FpsTest>();   // FPS sinovi
 dart build cli --target=bin/main.dart --output=build\build
 ```
 
-Fayl joylashuvi:
+Fayl: `build\build\bundle\bin\main.exe`
 
-```
-build\build\bundle\bin\main.exe
-```
-
-> **Muhim:** `assets/` papkasini `build\build\bundle\bin\` ichiga ko'chiring —
-> modellar shu yo'ldan o'qiladi.
-
-Bundle Jolt va wgpu DLL'larini o'z ichiga oladi; executable'ni ishga
-tushirishda build hook qayta ishlamaydi.
+> **Muhim:** `assets/` papkasini `build\build\bundle\bin\` ichiga ko'chiring.
 
 ---
 
-## Xaritalar
+## Arxitektura
 
-### FpsTest — `lib/maps/fps_test.dart`
+### Xarita = `BaseGameScene` subclassi
 
-Birinchi shaxs o'yinchi sinovi. Jolt fizikasida harakat qiladigan kapsula
-boshqariladi.
+Har bir xarita `BaseGameScene` ni `extends` qiladi. Sikl, fizika, GetIt
+registratsiyasi — hammasi bazada. Xarita faqat o'ziga xos narsalarni yozadi.
 
-**Boshqaruv:**
+```
+main.dart
+  └── map.run(window)
+        └── BaseGameScene.run()   ← sikl shu yerda
+              ├── onInit()        ← xarita override qiladi
+              ├── onFixedStep()   ← xarita override qiladi
+              ├── onFrame()       ← xarita override qiladi
+              └── renderConfig()  ← xarita override qiladi
+```
 
-| Tugma | Vazifa |
-|-------|--------|
-| `W A S D` | Harakat |
-| `Shift` | Tez yugurish |
-| `Space` | Sakrash |
-| O'ng sichqoncha (ushlab) | Qarash |
-| `Esc` | Chiqish |
+### `BaseGameScene` ichidagi sikl tartibi
 
-### DefouldMap — `lib/maps/defould_map.dart`
+```
+run(window) chaqiriladi
+  │
+  ├── camera getter bir marta chaqiriladi
+  ├── GetIt: window, camera, scene, physics, input ro'yxatdan o'tadi
+  ├── scene.loadModels()
+  ├── onInit(physics)          ← async: modellar, qo'shimcha obyektlar
+  ├── barcha physics.add()
+  ├── ScaneObjectRun()         ← scriptOnes bir marta
+  │
+  └── while (window.pumpEvents())
+        ├── ScaneObjectFixedRun()   ← scriptFixedLoop
+        ├── onFixedStep() → true bo'lsa break
+        ├── onFrame()
+        ├── ScaneObjectLoopedRun()  ← scriptLoop
+        ├── physics.step()
+        ├── input.update()
+        └── window.render()
+```
 
-Zamin, kub va erkin kamera. Sodda sahna namunasi.
+---
 
-### GameMap — `lib/maps/game_map.dart`
+## `BaseGameScene`
 
-GLB modellar, spawn (F tugmasi), erkin kamera. Raycast asosida
-bosing — model shu joyda paydo bo'ladi.
+`lib/maps/base_game_scene.dart`
 
-**Boshqaruv:**
+### Majburiy memberlar
 
-| Tugma | Vazifa |
-|-------|--------|
-| `W A S D` | Harakat |
-| `E / Space` | Yuqoriga |
-| `Q / Ctrl` | Pastga |
-| `Shift` | Tezlash |
-| O'ng sichqoncha (ushlab) | Qarash |
-| `F` | Model spawn |
-| `P` | Kamera pozitsiyasini print |
-| `Esc` | Chiqish |
+| Member | Tur | Tavsif |
+|--------|-----|--------|
+| `scene` | `GameScene` | Sahna — barcha `GameObject`lar shu yerda |
+| `windowTitle` | `String get` | Oyna sarlavhasi |
+| `windowWidth` | `int get` | Oyna eni (piksel) |
+| `windowHeight` | `int get` | Oyna balandligi (piksel) |
+| `camera` | `PerspectiveCamera get` | Dastlabki kamera |
 
-### PhysicsMap — `lib/maps/physics_map.dart`
+### Override qilinadigan hook metodlar
 
-Zamin va sakraydigan shar. Jolt integratsiyasini tekshirish uchun.
+| Metod | Standart | Tavsif |
+|-------|----------|--------|
+| `onInit(physics)` | bo'sh | Async yuklanish: modellar, skriptlar |
+| `onFixedStep(dt)` | `false` | Fixed-step da; `true` → loop tugaydi |
+| `onFrame(dt)` | bo'sh | Har kadrda render oldidan |
+| `renderConfig(time)` | standart | Fon, yorug'lik sozlamalari |
+
+### Avtomatik GetIt registratsiyalari
+
+`run()` boshida quyidagilar ro'yxatdan o'tadi, tugaganda tozalanadi:
+
+| Tur | Tavsif |
+|-----|--------|
+| `GraphicsWindow` | Aktiv oyna |
+| `PerspectiveCamera` | Aktiv kamera |
+| `GameScene` | Aktiv sahna |
+| `PhysicsRunner` | Fizika runner |
+| `Input` | Klaviatura/sichqoncha input |
+
+Skriptlar ichida: `getIt<GameScene>()`, `getIt<PhysicsRunner>()`, `getIt<Input>()` va h.k.
+
+---
+
+## Yangi xarita yaratish
+
+**1.** `lib/maps/` ichida yangi fayl yarating.
+
+**2.** `BaseGameScene` ni `extends` qiling, konstruktorda `scene.objects` ga
+obyektlarni qo'shing:
+
+```dart
+import 'package:htg/core/game_object.dart';
+import 'package:htg/core/physics/physics_runner.dart';
+import 'package:htg/maps/base_game_scene.dart';
+import 'package:htg_grahp/htg_grahp.dart';
+import 'package:vector_math/vector_math_64.dart';
+
+class MyMap extends BaseGameScene {
+  MyMap() {
+    scene.objects.addAll([
+      GameObject.plane(
+        name: 'Ground',
+        scale: Vector3(50, 1, 50),
+        physics: PhysicsBodyOptions.plane(thickness: 4),
+      ),
+      GameObject.cube(
+        name: 'Box',
+        position: Vector3(0, 2, 0),
+        color: const ColorRgba(0.3, 0.6, 1.0),
+        physics: PhysicsBodyOptions.cube(),
+      ),
+    ]);
+  }
+
+  @override
+  String get windowTitle => 'Mening xaritam';
+  @override
+  int get windowWidth => 1280;
+  @override
+  int get windowHeight => 720;
+
+  @override
+  PerspectiveCamera get camera => PerspectiveCamera(
+    position: Vector3(0, 5, 10),
+    target: Vector3.zero(),
+  );
+
+  // Async modellar va qo'shimcha obyektlar
+  @override
+  Future<void> onInit(PhysicsRunner physics) async {
+    final model = await GameObject.model('assets/my_model.glb');
+    scene.add(model);
+    physics.add(model);
+  }
+
+  // true qaytarsa loop tugaydi
+  @override
+  bool onFixedStep(double dt) => false;
+
+  @override
+  SceneRenderConfig renderConfig(double time) => SceneRenderConfig(
+    background: const ColorRgba(0.05, 0.07, 0.12),
+    ambientLight: const AmbientLight(intensity: 0.3),
+    directionalLight: DirectionalLight(intensity: 1.1),
+    time: time,
+  );
+}
+```
+
+**3.** `bin/main.dart` da ishga tushiring:
+
+```dart
+await MyMap().run(window);
+```
+
+---
+
+## FPS o'yinchi qo'shish
+
+```dart
+import 'package:htg/scripts/fps_controller.dart';
+
+class MyMap extends BaseGameScene {
+  MyMap() {
+    scene.objects.addAll([
+      GameObject.plane(name: 'Ground', physics: PhysicsBodyOptions.plane()),
+    ]);
+  }
+
+  @override String get windowTitle => 'FPS Map';
+  @override int get windowWidth  => 1280;
+  @override int get windowHeight => 720;
+
+  @override
+  PerspectiveCamera get camera => PerspectiveCamera(
+    position: Vector3(0, 1.8, 5),
+    target: Vector3(0, 1.8, 0),
+  );
+
+  final _exit = makeShouldExit();
+
+  @override
+  Future<void> onInit(PhysicsRunner physics) async {
+    final player = GameObject.capsule(
+      name: 'Player',
+      radius: 0.4,
+      halfHeight: 0.5,
+      position: Vector3(0, 2, 5),
+      render: false,
+      physics: PhysicsBodyOptions.capsule(
+        radius: 0.4,
+        halfHeight: 0.5,
+        motionType: PhysicsMotionType.dynamic,
+        lockRotation: const PhysicsAxisLock(x: true, y: false, z: true),
+      ),
+      scriptFixedLoop: (object, dt, getIt) {
+        fpsController(
+          object, dt, getIt,
+          scene: scene,
+          physics: physics,
+          shouldExitRef: _exit,
+          moveSpeed: 6.0,
+          jumpImpulse: 5.5,
+          stepHeight: 0.4,
+        );
+      },
+    );
+    scene.add(player);
+    physics.add(player);
+  }
+
+  @override
+  bool onFixedStep(double dt) => _exit.value;
+}
+```
 
 ---
 
 ## Skriptlar
 
-Skriptlar `GameObject` ning `scriptFixedLoop` yoki `scriptLoop`
-lambdalari ichida chaqiriladigan **top-level funksiyalar**. Class instance
-yaratilmaydi; ichki holat (yaw, pitch va h.k.) `Map` da sahna–player juftligi
-kaliti bilan saqlanadi.
+Skriptlar `scriptFixedLoop` yoki `scriptLoop` lambdalari ichida chaqiriladigan
+**top-level funksiyalar**. Class instance yo'q — ichki holat `Map` da
+sahna–player juftligi kaliti bilan avtomatik saqlanadi.
+
+---
 
 ### `fpsController` — `lib/scripts/fps_controller.dart`
 
-Birinchi shaxs FPS kamera boshqaruvi. Jolt fizikasi bilan ishlaydi:
-gorizontal tezlik `setLinearVelocity` orqali o'rnatiladi, vertikal tezlikni
-fizika o'zi boshqaradi.
+Birinchi shaxs FPS kamera. Jolt fizikasi bilan ishlaydi.
 
 ```dart
-import 'package:htg/scripts/fps_controller.dart';
-
-// Chiqish flagini xarita darajasida yaratamiz
-final exitFlag = makeShouldExit();
-
-final player = GameObject.capsule(
-  name: 'Player',
-  radius: 0.4,
-  halfHeight: 0.5,
-  position: Vector3(0, 2, 5),
-  render: false,
-  physics: PhysicsBodyOptions.capsule(
-    radius: 0.4,
-    halfHeight: 0.5,
-    motionType: PhysicsMotionType.dynamic,
-    lockRotation: const PhysicsAxisLock(x: true, y: false, z: true),
-  ),
-  scriptFixedLoop: (object, dt, getIt) {
-    fpsController(
-      object, dt, getIt,
-      scene: scene,       // kerakli: GameScene
-      physics: physics,   // ixtiyoriy: PhysicsRunner (null bo'lsa fizikasiz ishlaydi)
-      shouldExitRef: exitFlag,
-      moveSpeed: 6.0,
-      sprintMultiplier: 2.5,
-      jumpImpulse: 5.5,
-      eyeHeight: 0.9,
-    );
-  },
-);
-
-// Loop ichida:
-if (exitFlag.value) break;
+scriptFixedLoop: (object, dt, getIt) {
+  fpsController(
+    object, dt, getIt,
+    scene: scene,           // kerakli
+    physics: physics,       // ixtiyoriy (null = fizikasiz)
+    shouldExitRef: exitFlag,
+    moveSpeed: 6.0,
+    sprintMultiplier: 2.5,
+    lookSensitivity: 0.0025,
+    jumpImpulse: 5.5,
+    eyeHeight: 0.9,
+    stepHeight: 0.4,
+  );
+},
 ```
 
-**Parametrlar:**
+**Boshqaruv:** `WASD` harakat, `Shift` sprint, `Space` sakrash,
+o'ng sichqoncha qarash, `Esc` chiqish.
 
-| Parametr | Tur | Standart | Tavsif |
-|----------|-----|----------|--------|
-| `scene` | `GameScene` | — | Kamera va window manzili |
-| `physics` | `PhysicsRunner?` | `null` | Jolt runner; null bo'lsa pozitsiya to'g'ridan-to'g'ri o'zgaradi |
-| `shouldExitRef` | `ShouldExitRef?` | `null` | ESC bosilganda `.value = true` bo'ladi |
-| `moveSpeed` | `double` | `5.0` | m/s |
-| `sprintMultiplier` | `double` | `2.0` | Shift bilan ko'paytma |
-| `lookSensitivity` | `double` | `0.0025` | radian/piksel |
-| `jumpImpulse` | `double` | `5.0` | Sakrash vertikal tezligi (m/s) |
-| `eyeHeight` | `double` | `0.9` | Player pastidan kamera balandligi (m) |
+**`ShouldExitRef`** — chiqish flagi:
+```dart
+final exitFlag = makeShouldExit(); // ShouldExitRef(false)
+// yoki onFixedStep da:
+bool onFixedStep(double dt) => exitFlag.value;
+```
+
+| Parametr | Standart | Tavsif |
+|----------|----------|--------|
+| `scene` | — | `GameScene` (majburiy) |
+| `physics` | `null` | `PhysicsRunner`; `null` = pozitsiya to'g'ridan-to'g'ri |
+| `shouldExitRef` | `null` | ESC bosilganda `.value = true` |
+| `moveSpeed` | `5.0` | m/s |
+| `sprintMultiplier` | `2.0` | Shift ko'paytmasi |
+| `lookSensitivity` | `0.0025` | radian/piksel |
+| `jumpImpulse` | `5.0` | Sakrash tezligi m/s |
+| `eyeHeight` | `0.9` | Kamera balandligi m |
+| `stepHeight` | `0.0` | Qadam balandligi m; `0` = o'chirilgan. Raycast asosida ishlaydi: faqat oldinda haqiqiy to'siq bo'lganda ko'taradi. `0.3`–`0.5` tavsiya etiladi |
 
 ---
 
 ### `freeCameraController` — `lib/scripts/free_camera.dart`
 
-Erkin uchar kamera. Sahna ichidan yoki `scriptFixedLoop` lambdasidan
-chaqiriladi. ESC bosilsa `true` qaytaradi.
+Erkin uchar kamera. ESC bosilsa `true` qaytaradi.
 
 ```dart
-import 'package:htg/scripts/free_camera.dart';
+// onFixedStep ichida:
+@override
+bool onFixedStep(double dt) => freeCameraController(scene, dt);
 
-// Bevosita loop ichida:
-if (freeCameraController(scene, clampedDt)) break;
-
-// yoki scriptFixedLoop lambdasida:
+// yoki scriptFixedLoop ichida:
 scriptFixedLoop: (object, dt, getIt) {
-  final activeScene = getIt<GameScene>();
-  if (freeCameraController(activeScene, dt)) shouldExit = true;
+  if (freeCameraController(getIt<GameScene>(), dt)) shouldExit = true;
 },
 ```
 
-**Parametrlar:**
+| Parametr | Standart | Tavsif |
+|----------|----------|--------|
+| `moveSpeed` | `5.0` | Bazaviy tezlik m/s. Maqsadga masofa oshganda avtomatik kengayadi (`speed = max(moveSpeed, distance × 0.02)`) |
+| `boostMultiplier` | `4.0` | Shift ko'paytmasi |
+| `lookSensitivity` | `0.0025` | radian/piksel |
 
-| Parametr | Tur | Standart | Tavsif |
-|----------|-----|----------|--------|
-| `scene` | `GameScene` | — | Kamera va window manzili |
-| `deltaSeconds` | `double` | — | Kadr vaqti |
-| `moveSpeed` | `double` | `5.0` | m/s |
-| `boostMultiplier` | `double` | `4.0` | Shift bilan ko'paytma |
-| `lookSensitivity` | `double` | `0.0025` | radian/piksel |
+**Boshqaruv:** `WASD` harakat, `E/Space` yuqori, `Q/Ctrl` past,
+`Shift` tezlash, o'ng sichqoncha qarash, `Esc` chiqish.
+
+---
+
+### `objectSpawner` — `lib/scripts/object_spawner.dart`
+
+Kamera yo'nalishi bo'yicha raycast otib, hit nuqtasiga `template` ni clone
+qilib spawn qiladi.
+
+```dart
+import 'package:htg/scripts/object_spawner.dart';
+
+// scriptFixedLoop ichida:
+scriptFixedLoop: (object, dt, getIt) {
+  objectSpawner(
+    getIt,
+    spawnKey: Key.f,
+    template: myModel,
+    spawnPhysics: PhysicsBodyOptions.mesh(
+      motionType: PhysicsMotionType.dynamic,
+    ),
+    spawnOffsetY: 2.0,
+    minSpawnY: 1.0,
+    ignoreNames: ['Player', 'Ground'],
+  );
+},
+```
+
+| Parametr | Standart | Tavsif |
+|----------|----------|--------|
+| `spawnKey` | — | Qaysi tugma bosilganda spawn bo'lishi (majburiy) |
+| `template` | — | Clone qilinadigan `GameObject` (majburiy) |
+| `spawnPhysics` | `.mesh(dynamic)` | Spawn bo'lgan obyektning fizikasi; `null` = `PhysicsBodyOptions.mesh(dynamic)` |
+| `spawnOffsetY` | `2.0` | Hit nuqtasidan qancha yuqorida paydo bo'lishi (m) |
+| `minSpawnY` | `1.0` | Spawn nuqtasining minimal Y qiymati (m) |
+| `ignoreNames` | `[]` | Raycastdan chiqariladigan obyekt nomlari. Shu nomdagi barcha sahna obyektlari o'tkazib yuboriladi |
+
+`spawnKey` faqat shu kadrda bosilsa (`keyPressed`) ishlaydi — bosilib
+turganda qayta-qayta spawn bo'lmaydi.
 
 ---
 
 ## `GameObject`
 
-Sahnadagi har bir ob'yekt. Bitta yoki ko'p `MeshInstance`ni nom, transform
-va ixtiyoriy fizik tanasi bilan birlashtiradi.
-
 ### Primitiv factory'lar
 
 ```dart
-GameObject.cube(name: 'Box', position: Vector3(0, 1, 0), color: ColorRgba.white);
+GameObject.cube(name: 'Box', position: Vector3(0, 1, 0));
 GameObject.sphere(name: 'Ball', radius: 0.5);
 GameObject.capsule(name: 'Player', radius: 0.4, halfHeight: 0.5);
 GameObject.plane(name: 'Ground', scale: Vector3(50, 1, 50));
 GameObject.pyramid(name: 'Pyr');
-await GameObject.model('assets/my_model.glb');
+await GameObject.model('assets/my.glb');
 ```
 
-### Skriptlar
-
-Har bir `GameObject` uchta skript slotiga ega:
+### Skript slotlari
 
 | Slot | Qachon chaqiriladi |
 |------|--------------------|
-| `scriptOnes` | Sahna boshida bir marta (`ScaneObjectRun`) |
-| `scriptLoop` | Har kadrda (`ScaneObjectLoopedRun`) |
-| `scriptFixedLoop` | Fixed-step siklida (`ScaneObjectFixedRun`) |
+| `scriptOnes` | `ScaneObjectRun` — bir marta |
+| `scriptLoop` | `ScaneObjectLoopedRun` — har kadr |
+| `scriptFixedLoop` | `ScaneObjectFixedRun` — fixed-step |
 
 Imzo:
 ```dart
-typedef GameObjectLoopScript =
-    void Function(GameObject object, double deltaSeconds, GetIt getIt);
+(GameObject object, double deltaSeconds, GetIt getIt) { ... }
 ```
 
 ### `clone()`
 
-Mavjud `GameObject` geometriyasini qayta ishlatib, transform va skriptlarni
-alohida berib yangi nusxa yaratadi:
-
 ```dart
 final obj = model.clone(
-  position: spawnPosition,
+  position: spawnPos,
   physics: PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.dynamic),
 );
+scene.add(obj);
+physics.add(obj);
 ```
 
 ---
 
 ## `PhysicsBodyOptions`
 
-Jolt fizik tanasining sozlamalari. `GameObject` yaratuvchisiga `physics:`
-parametri sifatida beriladi.
-
-### Tayyor konstruktorlar
-
-```dart
-// Statik yoki dinamik kub
-PhysicsBodyOptions.cube(size: 1.0, motionType: PhysicsMotionType.dynamic)
-
-// Sfera
-PhysicsBodyOptions.sphere(radius: 0.5, restitution: 0.55)
-
-// Kapsula (FPS o'yinchi uchun ideal)
-PhysicsBodyOptions.capsule(
-  radius: 0.4,
-  halfHeight: 0.5,
-  lockRotation: const PhysicsAxisLock(x: true, y: false, z: true),
-)
-
-// Tekislik (zamin)
-PhysicsBodyOptions.plane(width: 50, depth: 50, thickness: 4)
-
-// Quti (ixtiyoriy o'lcham)
-PhysicsBodyOptions.box(halfExtents: Vector3(2, 0.5, 2))
-
-// Mesh collider
-// - static: uchburchak mesh (aniq)
-// - dynamic/kinematic: convex hull
-PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.static)
-```
-
-### Umumiy parametrlar
+| Konstruktor | Tavsif |
+|-------------|--------|
+| `.cube(size)` | Kub collider |
+| `.sphere(radius)` | Sfera collider |
+| `.capsule(radius, halfHeight)` | Kapsula collider (FPS uchun ideal) |
+| `.plane(width, depth, thickness)` | Yupqa zamin |
+| `.box(halfExtents)` | Ixtiyoriy o'lchamli quti |
+| `.mesh()` | Static: triangle mesh; dynamic: convex hull |
 
 | Parametr | Standart | Tavsif |
 |----------|----------|--------|
-| `motionType` | shape'ga qarab | `static`, `kinematic`, `dynamic` |
-| `friction` | `0.6` | Ishqalanish koeffitsiyenti |
-| `restitution` | `0.0` | Sakrash elastikligi (0–1) |
-| `linearDamping` | `0.05` | Chiziqli tezlik so'nishi |
-| `angularDamping` | `0.2` | Burchak tezlik so'nishi |
+| `motionType` | shape'ga qarab | `static` / `kinematic` / `dynamic` |
+| `friction` | `0.6` | Ishqalanish |
+| `restitution` | `0.0` | Sakrash elastikligi |
+| `linearDamping` | `0.05` | Chiziqli so'nish |
+| `angularDamping` | `0.2` | Burchak so'nish |
 | `gravityFactor` | `1.0` | Tortishish kuchi ko'paytmasi |
-| `lockPosition` | `PhysicsAxisLock()` | X/Y/Z o'qlari bo'yicha pozitsiyani qulflash |
-| `lockRotation` | `PhysicsAxisLock()` | X/Y/Z o'qlari bo'yicha aylanishni qulflash |
-| `continuousCollision` | `true` | Tez harakat qiluvchi jismlar uchun CCD |
-| `allowSleeping` | `true` | Harakatsiz jismni uyqu rejimiga o'tkazish |
+| `mass` | `0` | Massa (kg); `0` → Jolt geometriyadan avtohisoblaydi |
+| `velocity` | `Vector3.zero()` | Boshlang'ich chiziqli tezlik |
+| `lockPosition` | `PhysicsAxisLock()` | O'q bo'yicha pozitsiya qulfi |
+| `lockRotation` | `PhysicsAxisLock()` | O'q bo'yicha aylanish qulfi |
+| `allowSleeping` | `true` | Jism to'xtab qolsa uxlatish |
+| `continuousCollision` | shape'ga qarab | Tez jismlar uchun CCD |
 
 ---
 
 ## `PhysicsRunner`
 
-Jolt fizika simulyatsiyasini boshqaradi.
-
 ```dart
-final physics = PhysicsRunner(
-  gravity: Vector3(0, -9.81, 0), // standart
-  fixedTimeStep: 1 / 60,
-  maxSubSteps: 5,
-);
+final physics = PhysicsRunner();  // BaseGameScene ichida avtomatik yaratiladi
 
-physics.add(groundObject);
-physics.add(ballObject);
+// Obyekt qo'shish va olib tashlash:
+physics.add(myObject);
+physics.addAll([obj1, obj2]);
+physics.remove(myObject);         // true qaytarsa topib o'chirdi
+physics.contains(myObject);       // bool
 
-// Game loop ichida:
-physics.step(deltaSeconds);
-
-// Tugagach:
-physics.dispose();
-```
-
-### Tezlik metodlari
-
-FPS controller kabi skriptlarda Jolt tanasining tezligini to'g'ridan-to'g'ri
-o'qish va yozish mumkin:
-
-```dart
-// Joriy chiziqli tezlikni olish
+// Tezlik:
 final vel = physics.getLinearVelocity(player); // Vector3?
-
-// Yangi tezlik o'rnatish
 physics.setLinearVelocity(player, Vector3(vx, vy, vz));
+
+// Pozitsiya (teleport, jismni uyg'otadi):
+physics.setPosition(player, Vector3(x, y, z));
+
+// Raycast:
+final dist = physics.raycast(
+  origin,          // Vector3 — boshlang'ich nuqta
+  direction,       // Vector3 — yo'nalish (normalize qilinmasa ham bo'ladi)
+  maxLength,       // double — maksimal masofa
+  ignore: player,  // ixtiyoriy: o'tkazib yuborish kerak bo'lgan jism
+);
+// dist == null → hech narsa tegmadi
+// dist != null → teggan jism masofasi (0.0 – maxLength)
 ```
+
+> `BaseGameScene` `physics.dispose()` ni avtomatik chaqiradi.
 
 ---
 
 ## `GameScene`
 
-Sahnani ifodalaydi: `GameObject`lar ro'yxati, aktiv `PerspectiveCamera`
-va `GraphicsWindow` manzili.
+```dart
+// BaseGameScene.scene orqali kirish:
+scene.objects.addAll([...]);  // konstruktorda
+scene.add(obj);               // onInit ichida
+scene.addAll([obj1, obj2]);
+scene.remove(obj);            // bool
+
+// Skriptlardan GetIt orqali:
+final scene = getIt<GameScene>();
+final cam   = scene.camera;
+final win   = scene.window;
+```
+
+---
+
+## `Input`
+
+`BaseGameScene` tomonidan avtomatik yaratiladi va GetIt'ga ro'yxatdan o'tadi.
+Skriptlar `getIt<Input>()` orqali oladi; `fpsController` va `objectSpawner`
+buni ichida hal qiladi.
 
 ```dart
-final scene = GameScene(
-  objects: [ground, cube, player],
-  camera: camera,
-  window: window,
+final input = getIt<Input>();
+
+input.keyDown(Key.w);       // bosilib turgan — har kadr true
+input.keyPressed(Key.f);    // faqat shu kadrda bosilgan (bir marta)
+```
+
+`input.update()` har kadr oxirida `BaseGameScene` tomonidan chaqiriladi —
+qo'lda chaqirishga hojat yo'q.
+
+### `Key` enumining asosiy qiymatlari
+
+| Guruh | Qiymatlar |
+|-------|-----------|
+| Harflar | `a`–`z` |
+| Raqamlar | `n0`–`n9` |
+| Maxsus | `space`, `shift`, `ctrl`, `alt`, `escape`, `tab`, `enter`, `backspace`, `delete` |
+| Strelkalar | `arrowUp`, `arrowDown`, `arrowLeft`, `arrowRight` |
+| Funksional | `f1`–`f12` |
+| Sichqoncha | `mouseLeft`, `mouseRight`, `mouseMiddle` |
+
+---
+
+## `SceneRenderConfig`
+
+`renderConfig(double time)` dan qaytariladi:
+
+```dart
+@override
+SceneRenderConfig renderConfig(double time) => SceneRenderConfig(
+  background: const ColorRgba(0.05, 0.07, 0.12),
+  ambientLight: const AmbientLight(
+    color: ColorRgba(0.72, 0.78, 0.9),
+    intensity: 0.3,
+  ),
+  directionalLight: DirectionalLight(
+    color: const ColorRgba(1, 0.92, 0.78),
+    intensity: 1.2,
+  ),
+  environment: myIrradianceEnv,  // ixtiyoriy — IBL uchun
+  shadowDistance: 100,
+  time: time,         // null bo'lsa loop vaqti ishlatiladi
 );
-
-// Keyin qo'shish
-scene.add(newObject);
-scene.remove(oldObject);
 ```
 
-### Skript runner funksiyalari
-
-```dart
-ScaneObjectRun(scene);                   // scriptOnes — bir marta
-ScaneObjectLoopedRun(scene, dt);         // scriptLoop — har kadr
-ScaneObjectFixedRun(scene, clampedDt);   // scriptFixedLoop — fixed-step
-```
-
-`ScaneObjectRun` chaqirilganda sahna `GetIt.instance` ga ham bog'lanadi —
-skriptlar `getIt<GameScene>()` orqali aktiv sahnaga kirishi mumkin.
+| Parametr | Standart | Tavsif |
+|----------|----------|--------|
+| `background` | `ColorRgba(0.05, 0.07, 0.12)` | Fon rangi |
+| `ambientLight` | `AmbientLight(color: (0.72,0.78,0.9), intensity: 0.25)` | Muhtasham yoritish |
+| `directionalLight` | `null` | Yo'naltirilgan yorug'lik |
+| `environment` | `null` | `IrradianceEnvironment` — image-based lighting |
+| `shadowDistance` | `100` | Soya ko'rinadigan masofa (m) |
+| `time` | `null` | Shader animatsiya vaqti; `null` = loop vaqti |
 
 ---
 
 ## `htg_grahp` grafik kutubxonasi
 
-`packages/htg_grahp` wgpu ustida qurilgan Dart GPU renderer. Asosiy
-eksportlar:
-
 | Tur | Tavsif |
 |-----|--------|
-| `GraphicsWindow` | Oyna ochish va render loop |
+| `GraphicsWindow` | Oyna va render loop |
 | `PerspectiveCamera` | Ko'rish matritsasi |
-| `MeshInstance` | Render uchun bitta mesh (geometriya + material + transform) |
-| `GraphicsObject` | Primitiv `MeshInstance` factory'lar |
-| `MeshGeometry` | Vertex va index ma'lumotlari |
-| `RenderScene` | Renderer uchun tayyor sahna snapshooti |
+| `MeshInstance` | Bitta render mesh |
+| `GraphicsObject` | Primitiv factory'lar |
+| `MeshGeometry` | Vertex/index ma'lumotlari |
 | `ColorRgba` | Rang |
 | `Texture2D` | GPU tekstura |
 | `AmbientLight` | Muhtasham yoritish |
 | `DirectionalLight` | Yo'naltirilgan yorug'lik |
+| `IrradianceEnvironment` | Image-based lighting (IBL) |
 | `ShaderPreset` | `standard`, `unlit`, ... |
 
-### Primitiv meshlar
+Primitiv meshlar: `cube`, `sphere`, `capsule`, `plane`, `pyramid`, `grid`.
 
-```dart
-GraphicsObject.cube()
-GraphicsObject.sphere()
-GraphicsObject.capsule(radius: 0.4, halfHeight: 0.5)
-GraphicsObject.plane()
-GraphicsObject.pyramid()
-GraphicsObject.grid(width: 20, depth: 20, divisions: 10)
-```
-
-### Model yuklash
-
-```dart
-final meshes = await ModelLoader.load('assets/my_model.glb');
-// yoki GameObject.model() orqali:
-final obj = await GameObject.model('assets/my_model.glb');
-```
-
-GLB va FBX formatlar qo'llab-quvvatlanadi.
-
----
-
-## `just_jolt` fizika kutubxonasi
-
-`packages/just_jolt` — Jolt Physics 5.6.0 ning Dart FFI bog'lamalari.
-Build hook Jolt'ni C++ manbasidan yig'adi (bir marta, kesh bor bo'lsa
-o'tkazib yuboriladi).
-
-Build hook `pubspec.yaml` da yoqiladi:
-
-```yaml
-hooks:
-  user_defines:
-    just_jolt:
-      build: true
-```
-
-Dart kodi `just_jolt/ffi.dart` orqali Jolt C API'siga (`JPH_*`) va
-`just_jolt` yordamchi funksiyalariga (`jj_*`) kiradi.
+GLB/FBX yuklash: `await GameObject.model('assets/file.glb')`.
 
 ---
 
 ## Testlar
 
 ```powershell
-# Jolt fizika testlari
 dart test test/jolt_physics_test.dart
-
-# GameObject testlari
 dart test test/game_object_test.dart
-
-# Faqat Dart kodni tahlil qilish
 dart analyze
-```
-
----
-
-## Yangi xarita yaratish
-
-1. `lib/maps/` ichida yangi fayl yarating, masalan `my_map.dart`.
-2. `windowTitle`, `windowWidth`, `windowHeight` va `run(GraphicsWindow)` metodini bering.
-3. `bin/main.dart` da ro'yxatdan o'tkazing:
-
-```dart
-locator.registerLazySingleton<MyMap>(MyMap.new);
-map = locator<MyMap>();
-```
-
-**Minimal xarita namunasi:**
-
-```dart
-import 'package:htg/core/game_object.dart';
-import 'package:htg/core/game_scene.dart';
-import 'package:htg/core/physics/physics_runner.dart';
-import 'package:htg/scripts/free_camera.dart';
-import 'package:htg_grahp/htg_grahp.dart';
-import 'package:vector_math/vector_math_64.dart';
-
-class MyMap {
-  final windowTitle = 'Mening xaritam';
-  final windowWidth = 1280;
-  final windowHeight = 720;
-
-  Future<void> run(GraphicsWindow window) async {
-    final scene = GameScene(
-      objects: [
-        GameObject.plane(
-          name: 'Ground',
-          scale: Vector3(50, 1, 50),
-          physics: PhysicsBodyOptions.plane(thickness: 4),
-        ),
-        GameObject.cube(
-          name: 'Box',
-          position: Vector3(0, 2, 0),
-          color: const ColorRgba(0.3, 0.6, 1.0),
-          physics: PhysicsBodyOptions.cube(),
-        ),
-      ],
-    );
-
-    final camera = PerspectiveCamera(
-      position: Vector3(0, 5, 10),
-      target: Vector3.zero(),
-    );
-    scene
-      ..camera = camera
-      ..window = window;
-
-    final physics = PhysicsRunner();
-    final timer = Stopwatch()..start();
-    var prev = timer.elapsed;
-
-    try {
-      for (final obj in scene.objects) {
-        if (obj.physics != null) physics.add(obj);
-      }
-      ScaneObjectRun(scene);
-
-      while (window.pumpEvents()) {
-        final now = timer.elapsed;
-        final dt = (now - prev).inMicroseconds / Duration.microsecondsPerSecond;
-        prev = now;
-        final clamped = dt.clamp(0.0, 0.1).toDouble();
-
-        if (freeCameraController(scene, clamped)) break;
-
-        physics.step(dt);
-
-        await window.render(
-          scene: scene.renderScene(
-            background: const ColorRgba(0.05, 0.07, 0.12),
-            ambientLight: const AmbientLight(intensity: 0.3),
-            directionalLight: DirectionalLight(intensity: 1.1),
-          ),
-          camera: camera,
-        );
-        await Future<void>.delayed(Duration.zero);
-      }
-    } finally {
-      physics.dispose();
-    }
-  }
-}
-```
-
----
-
-## FPS o'yinchi qo'shish (yangi xaritada)
-
-```dart
-import 'package:htg/scripts/fps_controller.dart';
-
-final exitFlag = makeShouldExit();
-final physics = PhysicsRunner();
-
-final player = GameObject.capsule(
-  name: 'Player',
-  radius: 0.4,
-  halfHeight: 0.5,
-  position: Vector3(0, 2, 5),
-  render: false,                          // 1-shaxs — kamera ichida
-  physics: PhysicsBodyOptions.capsule(
-    radius: 0.4,
-    halfHeight: 0.5,
-    motionType: PhysicsMotionType.dynamic,
-    lockRotation: const PhysicsAxisLock(x: true, y: false, z: true),
-  ),
-  scriptFixedLoop: (object, dt, getIt) {
-    fpsController(
-      object, dt, getIt,
-      scene: scene,
-      physics: physics,
-      shouldExitRef: exitFlag,
-      moveSpeed: 6.0,
-      jumpImpulse: 5.5,
-    );
-  },
-);
-
-scene.add(player);
-
-// Loop ichida:
-ScaneObjectFixedRun(scene, clampedDt);
-if (exitFlag.value) break;
 ```

@@ -1,5 +1,6 @@
 import 'camera.dart';
 import 'scene.dart';
+import 'texture.dart';
 
 abstract interface class GraphicsWindow {
   int get width;
@@ -15,6 +16,7 @@ abstract interface class GraphicsWindow {
   Future<void> render({
     required RenderScene scene,
     required PerspectiveCamera camera,
+    Texture2D? uiOverlay,
   });
 
   Future<void> close();
@@ -29,6 +31,7 @@ extension GraphicsWindowObjectRendering on GraphicsWindow {
     AmbientLight ambientLight = const AmbientLight(),
     DirectionalLight? directionalLight,
     IrradianceEnvironment? environment,
+    Texture2D? uiOverlay,
   }) {
     return render(
       scene: RenderScene(
@@ -40,6 +43,7 @@ extension GraphicsWindowObjectRendering on GraphicsWindow {
         environment: environment,
       ),
       camera: camera,
+      uiOverlay: uiOverlay,
     );
   }
 }

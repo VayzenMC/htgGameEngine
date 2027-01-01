@@ -123,41 +123,82 @@ void fpsController(
   final isMoving = moveDir.length2 > 0;
   final targetXZ = isMoving ? (moveDir..normalize()) * speed : Vector3.zero();
   final vel = physics.getLinearVelocity(player);
-  if (vel != null) {
-    var vy = vel.y;
+  if (vel == null) return;
 
-    // --- Step climbing ---
-    // Raycast bilan ishlaydi: harakat yo'nalishida kapsula radiusiga teng
-    // masofada, stepHeight balandligidan ray otiladi. To'siq aniqlansa —
-    // bir step uchun yuqoriga tezlik beriladi. Havoda (vel.y > 1.0) yoki
-    // tushayotganda (vel.y < -1.0) ishlamaydi.
-    if (stepHeight > 0 && isMoving && vel.y > -1.0 && vel.y < 1.0) {
-      final capsuleRadius = (player.physics?.shape == PhysicsShapeType.capsule
-          ? player.physics!.radius
-          : 0.5);
-      final rayOrigin = player.position + Vector3(0, stepHeight * 0.5, 0);
-      final hit = physics.raycast(
-        rayOrigin,
-        targetXZ.normalized(),
-        capsuleRadius + 0.15,
+  // --- Kapsula o'lchamlari ---
+  final capsuleHalfH = player.physics?.shape == PhysicsShapeType.capsule
+      ? (player.physics!.halfExtents?.y ?? 0.5)
+      : 0.5;
+  final capsuleR = player.physics?.shape == PhysicsShapeType.capsule
+      ? player.physics!.radius
+      : 0.5;
+
+  // --- Yerda turganligini aniqlash ---
+  // Kapsula markazidan oyoq ostiga pastga ray otamiz.
+  // capsuleHalfH + capsuleR = kapsula pastki nuqtasi; + 0.12 m zapas.
+  final onGround =
+      physics.raycast(
+        player.position,
+        Vector3(0, -1, 0),
+        capsuleHalfH + capsuleR + 0.12,
         ignore: player,
-      );
-      if (hit != null) {
-        vy = stepHeight / dt;
+      ) !=
+      null;
+
+  var vx = targetXZ.x;
+  var vz = targetXZ.z;
+  var vy = vel.y;
+
+  // --- Devor sliding ---
+  // Harakat yo'nalishida kapsula radiusiga qadar ray otamiz.
+  // To'siqqa tegsa, harakat vektorini devor normaliga proyeksiya qilamiz
+  // (v - (v·n)·n) — o'yinchi devorda siljib o'tadi, yopishib qolmaydi.
+  if (isMoving) {
+    final moveDir2D = Vector3(vx, 0, vz);
+    final wallHit = physics.raycast(
+      player.position,
+      moveDir2D,
+      capsuleR + 0.08,
+      ignore: player,
+    );
+    if (wallHit != null) {
+      final wn = Vector3(wallHit.normal.x, 0, wallHit.normal.z);
+      if (wn.length2 > 0.001) {
+        wn.normalize();
+        final dot = moveDir2D.dot(wn);
+        if (dot < 0) {
+          vx -= dot * wn.x;
+          vz -= dot * wn.z;
+        }
       }
     }
-
-    physics.setLinearVelocity(player, Vector3(targetXZ.x, vy, targetXZ.z));
   }
 
+  // --- Step climbing ---
+  // Faqat yerda turgan va harakat bor paytda, oldinda past to'siq bo'lsa
+  // bir step uchun yuqoriga tezlik beriladi.
+  if (stepHeight > 0 && isMoving && onGround) {
+    final stepHit = physics.raycast(
+      player.position + Vector3(0, stepHeight * 0.5, 0),
+      Vector3(vx, 0, vz),
+      capsuleR + 0.15,
+      ignore: player,
+    );
+    if (stepHit != null) {
+      vy = stepHeight / dt;
+    }
+  }
+
+  physics.setLinearVelocity(player, Vector3(vx, vy, vz));
+
   // --- Sakrash ---
-  // v.y < 1.0: yuqoriga tez uchib ketmayapti (yerda yoki tushayapti).
+  // Raycast bilan aniqlangan onGround ishlatiladi — havoda sakranmaydi.
   // Cooldown: bir marta bosishda bir marta sakranadi.
-  if (input.keyDown(Key.space)) {
+  if (input.keyDown(Key.space) && onGround && st._canJump) {
+    st._canJump = false;
+    st._jumpCooldown = 0.3;
     final v = physics.getLinearVelocity(player);
-    if (v != null && v.y < 1.0 && st._canJump) {
-      st._canJump = false;
-      st._jumpCooldown = 0.3;
+    if (v != null) {
       physics.setLinearVelocity(player, Vector3(v.x, jumpImpulse, v.z));
     }
   }

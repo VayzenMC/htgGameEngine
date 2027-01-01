@@ -1,5 +1,6 @@
 import 'package:get_it/get_it.dart';
 import 'package:htg_grahp/htg_grahp.dart';
+import 'package:htg_ui/htg_ui.dart';
 
 import 'game_object.dart';
 
@@ -9,13 +10,19 @@ class GameScene {
     Iterable<Future<GameObject>> models = const [],
     this.camera,
     this.window,
+    UiScene? uiScene,
   }) : objects = List.of(objects),
-       _pendingModels = List.of(models);
+       _pendingModels = List.of(models),
+       uiScene = uiScene ?? UiScene();
 
   static GameScene get current => GetIt.instance<GameScene>();
 
   final List<GameObject> objects;
   final List<Future<GameObject>> _pendingModels;
+
+  /// UI widgetlari sahna — 3D render'dan keyin ustiga chiziladi.
+  final UiScene uiScene;
+
   PerspectiveCamera? camera;
   GraphicsWindow? window;
 

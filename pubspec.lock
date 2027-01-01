@@ -208,6 +208,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  htg_ui:
+    dependency: "direct main"
+    description:
+      path: "packages/htg_ui"
+      relative: true
+    source: path
+    version: "0.1.0"
   http_multi_server:
     dependency: transitive
     description:

@@ -148,9 +148,20 @@ abstract class BaseGameScene {
 
         input.update();
 
+        // UI input dispatch
+        final mousePos = input.mousePosition();
+        if (mousePos != null) {
+          scene.uiScene.dispatchMouseMove(mousePos.x, mousePos.y);
+          if (input.keyPressed(Key.mouseLeft)) {
+            scene.uiScene.dispatchMouseClick(mousePos.x, mousePos.y);
+          }
+        }
+
         final cfg = renderConfig(
           now.inMicroseconds / Duration.microsecondsPerSecond,
         );
+        // UI widgetlarini CPU'da render qilamiz
+        final uiTexture = scene.uiScene.render(window.width, window.height);
         await window.render(
           scene: scene.renderScene(
             background: cfg.background,
@@ -162,6 +173,7 @@ abstract class BaseGameScene {
                 cfg.time ?? now.inMicroseconds / Duration.microsecondsPerSecond,
           ),
           camera: cam,
+          uiOverlay: uiTexture,
         );
 
         await Future<void>.delayed(Duration.zero);

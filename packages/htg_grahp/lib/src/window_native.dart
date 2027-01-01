@@ -10,6 +10,7 @@ import 'package:win32/win32.dart' as win32;
 import 'camera.dart';
 import 'gpu_renderer.dart';
 import 'scene.dart';
+import 'texture.dart';
 import 'window_api.dart';
 
 int _windowClassSequence = 0;
@@ -199,6 +200,7 @@ class _WindowsGraphicsWindow implements GraphicsWindow {
   Future<void> render({
     required RenderScene scene,
     required PerspectiveCamera camera,
+    Texture2D? uiOverlay,
   }) async {
     if (_closed) throw StateError('Window has been closed.');
     if (!isOpen) throw StateError('Window is no longer open.');
@@ -208,7 +210,7 @@ class _WindowsGraphicsWindow implements GraphicsWindow {
     if (colorHandle == 0) {
       throw StateError(
         'Could not acquire a WebGPU frame: '
-        '${wgpu_ffi.wgpuLastError() ?? 'unknown native error'}',
+        '${wgpu_ffi.wgpuLastError() ?? "unknown native error"}',
       );
     }
     final depthHandle = wgpu_ffi.wgpu_swapchain_get_depth_view(_surface);
@@ -220,6 +222,7 @@ class _WindowsGraphicsWindow implements GraphicsWindow {
     final colorView = WgpuTextureView.internal(colorHandle);
     final depthView = WgpuTextureView.internal(depthHandle);
     try {
+      // 1. 3D sahna
       await _renderer.render(
         scene: scene,
         camera: camera,
@@ -230,6 +233,17 @@ class _WindowsGraphicsWindow implements GraphicsWindow {
         depthTarget: depthView,
         depthFormat: GpuTextureFormat.depth32Float,
       );
+      // 2. UI overlay — 3D dan keyin, alpha blend bilan
+      final ui = uiOverlay;
+      if (ui != null) {
+        _renderer.renderUiOverlay(
+          uiTexture: ui,
+          colorTarget: colorView,
+          colorFormat: format,
+          width: width,
+          height: height,
+        );
+      }
     } finally {
       colorView.dispose();
       depthView.dispose();

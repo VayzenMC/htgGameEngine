@@ -29,7 +29,7 @@ void objectSpawner(
   required Key spawnKey,
   required GameObject template,
   PhysicsBodyOptions? spawnPhysics,
-  double spawnOffsetY = 2.0,
+  double spawnOffsetY = 1.0,
   double minSpawnY = 1.0,
   List<String> ignoreNames = const [],
 }) {
@@ -78,6 +78,7 @@ void objectSpawner(
     rotation: Quaternion.identity(),
     physics:
         spawnPhysics ??
+        template.physics ??
         PhysicsBodyOptions.mesh(motionType: PhysicsMotionType.dynamic),
   );
 

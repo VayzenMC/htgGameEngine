@@ -13,6 +13,8 @@ dependencies:
   get_it: ^9.3.0
   htg_grahp:
     path: packages/htg_grahp
+  htg_ui:
+    path: packages/htg_ui
   just_jolt:
     path: packages/just_jolt
   vector_math: ^2.4.4

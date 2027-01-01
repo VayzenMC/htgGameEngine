@@ -769,12 +769,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       );
       final geometryBuffers = _geometryBuffers(mesh.geometry);
       final uniforms = _uniformBuffer(mesh);
-      _writeSceneUniforms(
-        scene,
-        viewProjection,
-        shadowCascades,
-        mesh,
-      );
+      _writeSceneUniforms(scene, viewProjection, shadowCascades, mesh);
       device.queue.writeBuffer(uniforms, _sceneUniformBytes);
       final bindings = _bindGroups.putIfAbsent(
         mesh,
@@ -836,7 +831,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       );
     }
 
-    for (var cascadeIndex = 0; cascadeIndex < _shadowCascadeCount; cascadeIndex++) {
+    for (
+      var cascadeIndex = 0;
+      cascadeIndex < _shadowCascadeCount;
+      cascadeIndex++
+    ) {
       final cascade = shadowCascades.cascades[cascadeIndex];
       final passStorage = cascade.lightViewProjection.storage;
       for (var i = 0; i < 16; i++) {
@@ -859,7 +858,12 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       );
       shadowPass
         ..setPipeline(_shadowPipeline)
-        ..setViewport(0, 0, _shadowMapSize.toDouble(), _shadowMapSize.toDouble())
+        ..setViewport(
+          0,
+          0,
+          _shadowMapSize.toDouble(),
+          _shadowMapSize.toDouble(),
+        )
         ..setBindGroup(0, _shadowPassBindGroups[cascadeIndex]);
       for (final mesh in cascade.casters) {
         final geometryBuffers = _geometryBuffers(mesh.geometry);
@@ -984,8 +988,10 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
       final lightCenter = lightView.transform3(frustumCenter);
       final texelWorldSize = (radius * 2.0) / _shadowMapSize;
-      final snappedX = (lightCenter.x / texelWorldSize).round() * texelWorldSize;
-      final snappedY = (lightCenter.y / texelWorldSize).round() * texelWorldSize;
+      final snappedX =
+          (lightCenter.x / texelWorldSize).round() * texelWorldSize;
+      final snappedY =
+          (lightCenter.y / texelWorldSize).round() * texelWorldSize;
       final orthoLeft = snappedX - radius;
       final orthoRight = snappedX + radius;
       final orthoBottom = snappedY - radius;
@@ -1394,6 +1400,190 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // UI Overlay
+  // ---------------------------------------------------------------------------
+
+  static const _uiShader = '''
+struct VertexOutput {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn uiVert(@builtin(vertex_index) vi: u32) -> VertexOutput {
+  // Fullscreen triangle covering NDC clip space.
+  // UV (0,0) = top-left, (1,1) = bottom-right (standard texture convention).
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0,  1.0),   // top-left
+    vec2<f32>( 3.0,  1.0),   // top-right (overshoots)
+    vec2<f32>(-1.0, -3.0),   // bottom-left (overshoots)
+  );
+  var uvs = array<vec2<f32>, 3>(
+    vec2<f32>(0.0, 0.0),
+    vec2<f32>(2.0, 0.0),
+    vec2<f32>(0.0, 2.0),
+  );
+  var out: VertexOutput;
+  out.pos = vec4<f32>(positions[vi], 0.0, 1.0);
+  out.uv  = uvs[vi];
+  return out;
+}
+
+@group(0) @binding(0) var uiSampler: sampler;
+@group(0) @binding(1) var uiTexture: texture_2d<f32>;
+
+@fragment
+fn uiFrag(in: VertexOutput) -> @location(0) vec4<f32> {
+  return textureSample(uiTexture, uiSampler, in.uv);
+}
+''';
+
+  // Lazy-init UI pipeline state
+  GpuRenderPipeline? _uiPipeline;
+  GpuBindGroupLayout? _uiLayout;
+  GpuSampler? _uiSampler;
+  GpuBindGroup? _uiBindGroup;
+
+  // UI GPU texture — faqat o'lcham o'zgarganda qayta yaratiladi
+  GpuTexture? _uiGpuTex;
+  GpuTextureView? _uiGpuView;
+  int _uiTexW = 0;
+  int _uiTexH = 0;
+
+  void _ensureUiPipeline(GpuTextureFormat colorFormat) {
+    if (_uiPipeline != null) return;
+    _uiLayout = device.createBindGroupLayout([
+      const GpuBindGroupLayoutEntry.sampler(
+        binding: 0,
+        visibility: GpuShaderStage.fragment,
+      ),
+      const GpuBindGroupLayoutEntry.texture(
+        binding: 1,
+        visibility: GpuShaderStage.fragment,
+        viewDimension: GpuTextureViewDimension.d2,
+      ),
+    ], label: 'ui overlay layout');
+    _uiSampler = device.createSampler(
+      magFilter: GpuFilterMode.nearest,
+      minFilter: GpuFilterMode.nearest,
+      label: 'ui overlay sampler',
+    );
+    final shader = device.createShaderModule(
+      _uiShader,
+      label: 'ui overlay shader',
+    );
+    final pipelineLayout = device.createPipelineLayout([
+      _uiLayout!,
+    ], label: 'ui overlay pipeline layout');
+    _uiPipeline = device.createRenderPipeline(
+      GpuRenderPipelineDescriptor(
+        label: 'ui overlay pipeline',
+        layout: pipelineLayout,
+        vertexModule: shader,
+        vertexEntryPoint: 'uiVert',
+        fragmentModule: shader,
+        fragmentEntryPoint: 'uiFrag',
+        vertexBuffers: const [],
+        colorTargets: [
+          GpuColorTargetState(
+            format: colorFormat,
+            blend: const GpuBlendState(
+              color: GpuBlendComponent(
+                operation: GpuBlendOperation.add,
+                srcFactor: GpuBlendFactor.srcAlpha,
+                dstFactor: GpuBlendFactor.oneMinusSrcAlpha,
+              ),
+              alpha: GpuBlendComponent(
+                operation: GpuBlendOperation.add,
+                srcFactor: GpuBlendFactor.one,
+                dstFactor: GpuBlendFactor.oneMinusSrcAlpha,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// UI texture'ni GPU'da yangilaydi; o'lcham o'zgarsa qayta yaratadi.
+  void _ensureUiTexture(Texture2D uiTexture) {
+    final w = uiTexture.width;
+    final h = uiTexture.height;
+
+    // O'lcham o'zgarsa eski texture'ni destroy qilib yangi yaratamiz
+    if (_uiGpuTex == null || _uiTexW != w || _uiTexH != h) {
+      _uiGpuTex?.destroy();
+      _uiGpuView = null;
+      _uiBindGroup = null;
+
+      // rgba8Unorm — linear; UI ranglari allaqachon linear, sRGB kerak emas
+      _uiGpuTex = device.createTexture(
+        width: w,
+        height: h,
+        format: GpuTextureFormat.rgba8Unorm,
+        usage: GpuTextureUsage.textureBinding | GpuTextureUsage.copyDst,
+        label: 'ui_overlay',
+      );
+      _uiGpuView = _uiGpuTex!.createView(label: 'ui_overlay_view');
+      _uiTexW = w;
+      _uiTexH = h;
+    }
+
+    // Har kadr piksel ma'lumotlarini yangilaymiz (texture o'zi saqlanadi)
+    device.queue.writeTexture(
+      texture: _uiGpuTex!,
+      data: uiTexture.rgba8,
+      bytesPerRow: w * 4,
+      width: w,
+      height: h,
+    );
+
+    // BindGroup faqat view o'zgarganda (texture qayta yaratilganda) yangilanadi
+    _uiBindGroup ??= device.createBindGroup(
+      layout: _uiLayout!,
+      entries: [
+        GpuBindGroupEntry.sampler(binding: 0, sampler: _uiSampler!),
+        GpuBindGroupEntry.textureView(binding: 1, view: _uiGpuView!),
+      ],
+      label: 'ui overlay bind group',
+    );
+  }
+
+  /// UI overlay texture'ni [colorTarget]'ga chizadi.
+  /// 3D render tugagandan keyin chaqiriladi.
+  void renderUiOverlay({
+    required Texture2D uiTexture,
+    required GpuTextureView colorTarget,
+    required GpuTextureFormat colorFormat,
+    required int width,
+    required int height,
+  }) {
+    _ensureUsable();
+    if (width <= 0 || height <= 0) return;
+    _ensureUiPipeline(colorFormat);
+    _ensureUiTexture(uiTexture);
+
+    final encoder = device.createCommandEncoder(label: 'ui overlay pass');
+    final pass = encoder.beginRenderPass(
+      colorAttachments: [
+        GpuColorAttachment(
+          view: colorTarget,
+          loadOp: GpuLoadOp.load,
+          storeOp: GpuStoreOp.store,
+        ),
+      ],
+      label: 'ui overlay render pass',
+    );
+    pass
+      ..setPipeline(_uiPipeline!)
+      ..setBindGroup(0, _uiBindGroup!)
+      ..setViewport(0, 0, width.toDouble(), height.toDouble())
+      ..draw(vertexCount: 3);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
@@ -1418,6 +1608,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     _refractionTexture?.destroy();
     _refractionDepthTexture?.destroy();
     _shadowMap.destroy();
+    _uiGpuTex?.destroy();
     _meshBuffers.clear();
     _objectBuffers.clear();
     _shadowBuffers.clear();

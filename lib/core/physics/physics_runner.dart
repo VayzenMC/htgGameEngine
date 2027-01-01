@@ -113,7 +113,8 @@ class PhysicsRunner {
           ..restitution = options.restitution
           ..linearDamping = options.linearDamping
           ..angularDamping = options.angularDamping
-          ..gravityFactor = options.gravityFactor
+          ..gravityFactor = _effectiveGravityFactor(options)
+          ..mass = options.mass
           ..allowSleeping = options.allowSleeping
           ..enhancedInternalEdgeRemoval = true;
         if (options.motionType != PhysicsMotionType.static) {
@@ -438,6 +439,20 @@ class PhysicsRunner {
     return mask;
   }
 
+  /// Mass berilgan bo'lsa gravityFactor ni massaga qarab scale qiladi.
+  /// Standart inson massasi 80 kg. Og'irroq jism tezroq tushadi —
+  /// havo qarshiligi effektini simulyatsiya qiladi.
+  /// Foydalanuvchi gravityFactor ni o'zi bergan bo'lsa o'zgartirmaydi.
+  /// Capsule shape uchun (o'yinchi) scale qilinmaydi — sakrashga ta'sir qilmasin.
+  double _effectiveGravityFactor(PhysicsBodyOptions options) {
+    if (options.gravityFactor != 1.0) return options.gravityFactor;
+    final mass = options.mass;
+    if (mass <= 0) return 1.0;
+    if (options.shape == PhysicsShapeType.capsule) return 1.0;
+    // 80 kg = 1.0x, 160 kg = 1.4x, 8000 kg = ~10x (sqrt scale)
+    return math.sqrt(mass / 80.0).clamp(0.1, 10.0);
+  }
+
   void dispose() {
     if (_disposed) return;
     if (_world != 0) jj_world_destroy(_world);
@@ -480,8 +495,9 @@ class PhysicsRunner {
 
   /// [origin] dan [direction] bo'yicha [length] uzunlikda ray otadi.
   /// [ignore] berilsa o'sha jismni o'tkazib yuboradi.
-  /// Birinchi to'siq masofasini (0.0–[length]) qaytaradi; miss bo'lsa `null`.
-  double? raycast(
+  /// Hit bo'lsa `(distance, normal)` qaytaradi; miss bo'lsa `null`.
+  /// `distance` — 0.0–[length], `normal` — sirt normali (rayga qaragan tomon).
+  ({double distance, Vector3 normal})? raycast(
     Vector3 origin,
     Vector3 direction,
     double length, {
@@ -518,7 +534,14 @@ class PhysicsRunner {
         1,
       );
       if (count <= 0) return null;
-      return hitPtr.ref.fraction * length;
+      return (
+        distance: hitPtr.ref.fraction * length,
+        normal: Vector3(
+          hitPtr.ref.normal[0],
+          hitPtr.ref.normal[1],
+          hitPtr.ref.normal[2],
+        ),
+      );
     } finally {
       calloc.free(originPtr);
       calloc.free(dirPtr);
@@ -572,6 +595,63 @@ class PhysicsRunner {
       JPH_BodyInterface_SetLinearVelocity(bodyInterface, bodyIdLow, velPtr);
     } finally {
       calloc.free(velPtr);
+    }
+  }
+
+  /// [object] ga [impulse] (N·s) qo'shadi — massani hisobga oladi.
+  /// Sakrash va zarbalar uchun [setLinearVelocity] o'rniga shu ishlatilsin.
+  /// Fizika tanasi topilmasa hech narsa qilmaydi.
+  void addImpulse(GameObject object, Vector3 impulse) {
+    _ensureUsable();
+    if (_world == 0) return;
+    final binding = _bodies
+        .where((b) => identical(b.object, object))
+        .firstOrNull;
+    if (binding == null) return;
+    final physicsSystem = jj_world_joltc(_world);
+    if (physicsSystem.address == 0) return;
+    final bodyInterface = JPH_PhysicsSystem_GetBodyInterface(physicsSystem);
+    if (bodyInterface.address == 0) return;
+    final bodyIdLow = binding.bodyId & 0xFFFFFFFF;
+    final impPtr = calloc<JPH_Vec3>();
+    try {
+      impPtr.ref
+        ..x = impulse.x
+        ..y = impulse.y
+        ..z = impulse.z;
+      JPH_BodyInterface_AddImpulse(bodyInterface, bodyIdLow, impPtr);
+    } finally {
+      calloc.free(impPtr);
+    }
+  }
+
+  /// [object] ning joriy massasini qaytaradi (kg).
+  /// Fizika tanasi topilmasa yoki static bo'lsa `null` qaytaradi.
+  double? getMass(GameObject object) {
+    _ensureUsable();
+    if (_world == 0) return null;
+    final binding = _bodies
+        .where((b) => identical(b.object, object))
+        .firstOrNull;
+    if (binding == null) return null;
+    final physicsSystem = jj_world_joltc(_world);
+    if (physicsSystem.address == 0) return null;
+    final bodyInterface = JPH_PhysicsSystem_GetBodyInterface(physicsSystem);
+    if (bodyInterface.address == 0) return null;
+    final bodyIdLow = binding.bodyId & 0xFFFFFFFF;
+    final invInertiaPtr = calloc<JPH_Mat4>();
+    try {
+      JPH_BodyInterface_GetInverseInertia(
+        bodyInterface,
+        bodyIdLow,
+        invInertiaPtr,
+      );
+      // Column-major 4x4: column[3].w = inverseMass (Jolt konvensiyasi)
+      final inverseMass = invInertiaPtr.ref.column[3].w;
+      if (inverseMass <= 0) return null;
+      return 1.0 / inverseMass;
+    } finally {
+      calloc.free(invInertiaPtr);
     }
   }
 }

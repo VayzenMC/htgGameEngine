@@ -487,14 +487,15 @@ physics.setLinearVelocity(player, Vector3(vx, vy, vz));
 physics.setPosition(player, Vector3(x, y, z));
 
 // Raycast:
-final dist = physics.raycast(
+final hit = physics.raycast(
   origin,          // Vector3 — boshlang'ich nuqta
   direction,       // Vector3 — yo'nalish (normalize qilinmasa ham bo'ladi)
   maxLength,       // double — maksimal masofa
   ignore: player,  // ixtiyoriy: o'tkazib yuborish kerak bo'lgan jism
 );
-// dist == null → hech narsa tegmadi
-// dist != null → teggan jism masofasi (0.0 – maxLength)
+// hit == null → hech narsa tegmadi
+// hit.distance  → teggan jism masofasi (0.0 – maxLength)
+// hit.normal    → sirt normali, rayga qaragan tomon (Vector3)
 ```
 
 > `BaseGameScene` `physics.dispose()` ni avtomatik chaqiradi.
@@ -510,10 +511,17 @@ scene.add(obj);               // onInit ichida
 scene.addAll([obj1, obj2]);
 scene.remove(obj);            // bool
 
+// UI widgetlari:
+scene.uiScene.add(myLabel);
+scene.uiScene.addAll([panel, button]);
+scene.uiScene.remove(widget);
+scene.uiScene.clear();
+
 // Skriptlardan GetIt orqali:
 final scene = getIt<GameScene>();
 final cam   = scene.camera;
 final win   = scene.window;
+final ui    = scene.uiScene;
 ```
 
 ---
@@ -529,6 +537,10 @@ final input = getIt<Input>();
 
 input.keyDown(Key.w);       // bosilib turgan — har kadr true
 input.keyPressed(Key.f);    // faqat shu kadrda bosilgan (bir marta)
+
+// Sichqoncha oyna koordinatida (fokusda bo'lmasa null)
+final pos = input.mousePosition(); // ({int x, int y})?
+if (pos != null) print('${pos.x}, ${pos.y}');
 ```
 
 `input.update()` har kadr oxirida `BaseGameScene` tomonidan chaqiriladi —
@@ -599,6 +611,107 @@ SceneRenderConfig renderConfig(double time) => SceneRenderConfig(
 Primitiv meshlar: `cube`, `sphere`, `capsule`, `plane`, `pyramid`, `grid`.
 
 GLB/FBX yuklash: `await GameObject.model('assets/file.glb')`.
+
+`window.render()` imzosi:
+```dart
+await window.render(
+  scene: renderScene,
+  camera: camera,
+  uiOverlay: texture2d, // ixtiyoriy — UiScene.render() natijasi
+);
+```
+`uiOverlay` berilsa 3D render tugagandan keyin alpha blend bilan ustiga chiziladi.
+`BaseGameScene` buni avtomatik qiladi — qo'lda chaqirishga hojat yo'q.
+
+---
+
+## UI Engine — `htg_ui`
+
+`packages/htg_ui/` — alohida paket. 3D render tugagandan **keyin**, GPU'da alpha blending bilan oyna ustiga chiziladi. CPU-side pixel buffer'ga widgetlar chiziladi, so'ngra `Texture2D` sifatida GPU'ga yuboriladi.
+
+`GameScene.uiScene` — sahnadagi UI widgetlar massivi. `BaseGameScene` uni har kadrda avtomatik render qiladi.
+
+### Foydalanish
+
+```dart
+import 'package:htg_ui/htg_ui.dart';
+
+class MyMap extends BaseGameScene {
+  MyMap() {
+    // Panel + Label + Button
+    scene.uiScene.addAll([
+      Panel(x: 10, y: 10, width: 220, height: 70, radius: 8),
+      Label(x: 20, y: 20, text: 'Score: 0', color: uiColor(80, 220, 100)),
+      ProgressBar(x: 20, y: 40, width: 180, height: 14,
+                  value: 0.75, showText: true),
+      Button(
+        x: 10, y: 90, width: 130, height: 32,
+        label: 'Restart',
+        onPressed: () { /* ... */ },
+      ),
+    ]);
+  }
+  // ...
+}
+```
+
+### Widgetlar
+
+| Widget | Tavsif |
+|--------|--------|
+| `Panel` | To'ldirilgan fon to'rtburchagi; yumaloq burchak, chegara |
+| `Label` | Bitmap matn (8×8 font, butun son `scale`) |
+| `Button` | Bosiladigan tugma; hover/press holati, `onPressed` callback |
+| `ProgressBar` | Gorizontal progress; ixtiyoriy foiz matni |
+| `UiImage` | RGBA8 piksel massivini chizadi; tint filtri |
+| `Stack` | Widgetlarni ustma-ust joylashtiradi |
+| `Row` | Widgetlarni gorizontal tartibda joylashtiradi |
+| `Column` | Widgetlarni vertikal tartibda joylashtiradi |
+
+### `Widget` base class
+
+Barcha widgetlar `Widget`'dan `extends` oladi:
+
+```dart
+class MyWidget extends Widget {
+  MyWidget({required super.x, required super.y})
+      : super(width: 100, height: 40);
+
+  @override
+  void paint(UiCanvas canvas) {
+    canvas.fillRoundRect(x, y, width, height, 6, uiColor(30, 60, 120));
+    canvas.drawText(x + 8, y + 16, 'Hello', uiColor(255, 255, 255));
+  }
+
+  @override
+  void onTap(int mx, int my) => print('tapped!');
+}
+```
+
+### `UiCanvas` metodlari
+
+| Metod | Tavsif |
+|-------|--------|
+| `fillRect(x, y, w, h, color)` | To'ldirilgan to'rtburchak |
+| `fillRoundRect(x, y, w, h, r, color)` | Yumaloq burchakli to'rtburchak |
+| `fillRectBlend(x, y, w, h, color)` | Alfa-blending bilan to'rtburchak |
+| `strokeRect(x, y, w, h, color, [t])` | Faqat chegara |
+| `drawHLine / drawVLine` | Gorizontal/vertikal chiziq |
+| `drawText(x, y, text, color)` | 8×8 bitmap matn |
+| `measureText(text)` | `({w, h})` piksel o'lcham |
+| `clear()` | Butun bufferni tozalash |
+| `clearRect(x, y, w, h)` | Bir hududni tozalash |
+
+### `uiColor(r, g, b, [a])` yordamchi funksiya
+
+```dart
+final red   = uiColor(255, 60, 60);
+final semi  = uiColor(0, 0, 0, 128);  // yarim shaffof qora
+```
+
+### Input (hover / tap)
+
+`BaseGameScene` sichqoncha input'ini avtomatik `uiScene`'ga yuboradi — qo'shimcha kod shart emas. `Button.onPressed`, `Widget.onTap`, `Widget.onHover` callbacklari ishlaydi.
 
 ---
 

@@ -1,3 +1,6 @@
+import 'dart:ffi';
+
+import 'package:ffi/ffi.dart';
 import 'package:htg_grahp/htg_grahp.dart';
 import 'package:win32/win32.dart' as win32;
 
@@ -7,11 +10,44 @@ import 'package:win32/win32.dart' as win32;
 /// `win32` paketini import qilmasdan ishlatadi.
 enum Key {
   // Harflar
-  a, b, c, d, e, f, g, h, i, j, k, l, m,
-  n, o, p, q, r, s, t, u, v, w, x, y, z,
+  a,
+  b,
+  c,
+  d,
+  e,
+  f,
+  g,
+  h,
+  i,
+  j,
+  k,
+  l,
+  m,
+  n,
+  o,
+  p,
+  q,
+  r,
+  s,
+  t,
+  u,
+  v,
+  w,
+  x,
+  y,
+  z,
 
   // Raqamlar
-  n0, n1, n2, n3, n4, n5, n6, n7, n8, n9,
+  n0,
+  n1,
+  n2,
+  n3,
+  n4,
+  n5,
+  n6,
+  n7,
+  n8,
+  n9,
 
   // Maxsus
   space,
@@ -31,7 +67,18 @@ enum Key {
   arrowRight,
 
   // Funksional
-  f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+  f1,
+  f2,
+  f3,
+  f4,
+  f5,
+  f6,
+  f7,
+  f8,
+  f9,
+  f10,
+  f11,
+  f12,
 
   // Sichqoncha
   mouseLeft,
@@ -76,6 +123,21 @@ class Input {
     }
   }
 
+  /// Sichqoncha pozitsiyasini oyna koordinatida qaytaradi.
+  /// Oyna fokusda bo'lmasa `null` qaytaradi.
+  ({int x, int y})? mousePosition() {
+    if (!_window.isFocused) return null;
+    final point = calloc<win32.POINT>();
+    try {
+      win32.GetCursorPos(point);
+      final hwnd = win32.GetForegroundWindow();
+      win32.ScreenToClient(hwnd, point);
+      return (x: point.ref.x, y: point.ref.y);
+    } finally {
+      calloc.free(point);
+    }
+  }
+
   /// Win32 virtual key kodi.
   static int _vk(Key key) => switch (key) {
     Key.a => win32.VK_A,
@@ -114,33 +176,33 @@ class Input {
     Key.n7 => win32.VK_7,
     Key.n8 => win32.VK_8,
     Key.n9 => win32.VK_9,
-    Key.space      => win32.VK_SPACE,
-    Key.shift      => win32.VK_SHIFT,
-    Key.ctrl       => win32.VK_CONTROL,
-    Key.alt        => win32.VK_MENU,
-    Key.escape     => win32.VK_ESCAPE,
-    Key.tab        => win32.VK_TAB,
-    Key.enter      => win32.VK_RETURN,
-    Key.backspace  => win32.VK_BACK,
-    Key.delete     => win32.VK_DELETE,
-    Key.arrowUp    => win32.VK_UP,
-    Key.arrowDown  => win32.VK_DOWN,
-    Key.arrowLeft  => win32.VK_LEFT,
+    Key.space => win32.VK_SPACE,
+    Key.shift => win32.VK_SHIFT,
+    Key.ctrl => win32.VK_CONTROL,
+    Key.alt => win32.VK_MENU,
+    Key.escape => win32.VK_ESCAPE,
+    Key.tab => win32.VK_TAB,
+    Key.enter => win32.VK_RETURN,
+    Key.backspace => win32.VK_BACK,
+    Key.delete => win32.VK_DELETE,
+    Key.arrowUp => win32.VK_UP,
+    Key.arrowDown => win32.VK_DOWN,
+    Key.arrowLeft => win32.VK_LEFT,
     Key.arrowRight => win32.VK_RIGHT,
-    Key.f1  => win32.VK_F1,
-    Key.f2  => win32.VK_F2,
-    Key.f3  => win32.VK_F3,
-    Key.f4  => win32.VK_F4,
-    Key.f5  => win32.VK_F5,
-    Key.f6  => win32.VK_F6,
-    Key.f7  => win32.VK_F7,
-    Key.f8  => win32.VK_F8,
-    Key.f9  => win32.VK_F9,
+    Key.f1 => win32.VK_F1,
+    Key.f2 => win32.VK_F2,
+    Key.f3 => win32.VK_F3,
+    Key.f4 => win32.VK_F4,
+    Key.f5 => win32.VK_F5,
+    Key.f6 => win32.VK_F6,
+    Key.f7 => win32.VK_F7,
+    Key.f8 => win32.VK_F8,
+    Key.f9 => win32.VK_F9,
     Key.f10 => win32.VK_F10,
     Key.f11 => win32.VK_F11,
     Key.f12 => win32.VK_F12,
-    Key.mouseLeft   => win32.VK_LBUTTON,
-    Key.mouseRight  => win32.VK_RBUTTON,
+    Key.mouseLeft => win32.VK_LBUTTON,
+    Key.mouseRight => win32.VK_RBUTTON,
     Key.mouseMiddle => win32.VK_MBUTTON,
   };
 }

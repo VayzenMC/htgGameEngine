@@ -103,3 +103,19 @@ void ScaneObjectFixedRun(GameScene scene, [double deltaSeconds = 0]) {
     object.runScriptFixedLoop(deltaSeconds, getIt: GetIt.instance);
   }
 }
+
+/// Har aktiv [GameObject]'ning animatsiya kontrollерini yangilaydi va
+/// mesh transform'larini qo'llaydi.
+///
+/// Mantiq yangilanishlaridan so'ng, renderdan oldin chaqiriladi.
+/// [BaseGameScene] buni avtomatik chaqiradi.
+// ignore: non_constant_identifier_names
+void ScaneObjectAnimationUpdate(GameScene scene, [double deltaSeconds = 0]) {
+  for (final object in List<GameObject>.of(scene.objects)) {
+    if (!object.active) continue;
+    final ctrl = object.animationController;
+    if (ctrl == null) continue;
+    ctrl.update(deltaSeconds);
+    ctrl.applyToMeshes();
+  }
+}

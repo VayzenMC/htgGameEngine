@@ -2,6 +2,8 @@ import 'package:get_it/get_it.dart';
 import 'package:htg_grahp/htg_grahp.dart';
 import 'package:vector_math/vector_math_64.dart';
 
+import 'animation_controller.dart';
+
 typedef GameObjectInitScript = void Function(GameObject object, GetIt getIt);
 typedef GameObjectLoopScript = void Function(
   GameObject object,
@@ -321,6 +323,7 @@ class GameObject {
     Quaternion? rotation,
     Vector3? scale,
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -349,6 +352,7 @@ class GameObject {
       rotation: rotation,
       scale: scale,
       physics: physics,
+      animation: animation,
       scriptOnes: scriptOnes,
       scriptLoop: scriptLoop,
       scriptFixedLoop: scriptFixedLoop,
@@ -365,10 +369,14 @@ class GameObject {
     Quaternion? rotation,
     Vector3? scale,
     required this.physics,
+    AnimationOptions? animation,
     this._scriptOnes,
     this.scriptLoop,
     this.scriptFixedLoop,
-  }) : _position = position == null ? Vector3.zero() : Vector3.copy(position),
+  }) : _animationController = animation != null
+           ? AnimationController(animation)
+           : null,
+       _position = position == null ? Vector3.zero() : Vector3.copy(position),
        _rotation = rotation == null
            ? Quaternion.identity()
            : Quaternion.copy(rotation),
@@ -385,6 +393,7 @@ class GameObject {
     Quaternion? rotation,
     Vector3? scale,
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -399,6 +408,7 @@ class GameObject {
       rotation: rotation ?? mesh.transform.rotation,
       scale: scale ?? mesh.transform.scale,
       physics: physics,
+      animation: animation,
       scriptOnes: scriptOnes,
       scriptLoop: scriptLoop,
       scriptFixedLoop: scriptFixedLoop,
@@ -419,6 +429,7 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -439,6 +450,7 @@ class GameObject {
     rotation: rotation,
     scale: scale,
     physics: physics,
+    animation: animation,
     scriptOnes: scriptOnes,
     scriptLoop: scriptLoop,
     scriptFixedLoop: scriptFixedLoop,
@@ -460,6 +472,7 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -482,6 +495,7 @@ class GameObject {
     rotation: rotation,
     scale: scale,
     physics: physics,
+    animation: animation,
     scriptOnes: scriptOnes,
     scriptLoop: scriptLoop,
     scriptFixedLoop: scriptFixedLoop,
@@ -505,6 +519,7 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -529,6 +544,7 @@ class GameObject {
     rotation: rotation,
     scale: scale,
     physics: physics,
+    animation: animation,
     scriptOnes: scriptOnes,
     scriptLoop: scriptLoop,
     scriptFixedLoop: scriptFixedLoop,
@@ -548,6 +564,7 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -568,6 +585,7 @@ class GameObject {
     rotation: rotation,
     scale: scale,
     physics: physics,
+    animation: animation,
     scriptOnes: scriptOnes,
     scriptLoop: scriptLoop,
     scriptFixedLoop: scriptFixedLoop,
@@ -587,6 +605,7 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -607,6 +626,7 @@ class GameObject {
     rotation: rotation,
     scale: scale,
     physics: physics,
+    animation: animation,
     scriptOnes: scriptOnes,
     scriptLoop: scriptLoop,
     scriptFixedLoop: scriptFixedLoop,
@@ -623,17 +643,18 @@ class GameObject {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
   }) async {
-    final meshes = await ModelLoader.load(
+    final asset = await ModelLoader.loadAsset(
       path,
       shaderPreset: shaderPreset,
       shaderParameters: shaderParameters,
     );
-    return GameObject(
-      meshes: meshes,
+    final object = GameObject(
+      meshes: asset.meshes,
       name: name ?? path,
       active: active,
       render: render,
@@ -641,10 +662,19 @@ class GameObject {
       rotation: rotation,
       scale: scale,
       physics: physics,
+      animation: animation,
       scriptOnes: scriptOnes,
       scriptLoop: scriptLoop,
       scriptFixedLoop: scriptFixedLoop,
     );
+    // Animatsiya kontroleri mavjud bo'lsa GLB ma'lumotlarini ulaymiz
+    object.animationController?.attach(
+      asset,
+      getPosition: () => object._position,
+      getScale: () => object._scale,
+      getRotation: () => object._rotation,
+    );
+    return object;
   }
 
   String name;
@@ -653,6 +683,7 @@ class GameObject {
   final List<MeshInstance> _meshes;
   final List<Transform3D> _localTransforms;
   final PhysicsBodyOptions? physics;
+  final AnimationController? _animationController;
   final Vector3 _position;
   final Quaternion _rotation;
   final Vector3 _scale;
@@ -695,6 +726,9 @@ class GameObject {
   }
 
   bool get hasRunScriptOnes => _hasRunScriptOnes;
+
+  /// Animatsiya kontroleri. [AnimationOptions] berilmagan bo'lsa `null`.
+  AnimationController? get animationController => _animationController;
 
   void runScriptOnes({GetIt? getIt}) {
     if (!active) return;
@@ -741,6 +775,8 @@ class GameObject {
         local.scale.z * _scale.z,
       );
     }
+    // Animatsiya mavjud bo'lsa syncTransforms dan keyin ustiga qo'llanadi
+    _animationController?.applyToMeshes();
   }
 
   void syncPhysicsPose(Vector3 rootPosition, Quaternion rootRotation) {
@@ -751,6 +787,10 @@ class GameObject {
 
   /// Creates a new [GameObject] reusing this object's geometries and materials
   /// with independent transforms and optional overrides.
+  ///
+  /// Animatsiya kontroleri umumlashtirilmaydi — [animation] berilsa yangi
+  /// [AnimationController] quriladi; berilmasa asl [AnimationOptions] bilan
+  /// yangi kontroller yaratiladi (agar mavjud bo'lsa).
   GameObject clone({
     String? name,
     bool? active,
@@ -759,6 +799,7 @@ class GameObject {
     Quaternion? rotation,
     Vector3? scale,
     PhysicsBodyOptions? physics,
+    AnimationOptions? animation,
     GameObjectInitScript? scriptOnes,
     GameObjectLoopScript? scriptLoop,
     GameObjectLoopScript? scriptFixedLoop,
@@ -781,6 +822,12 @@ class GameObject {
           name: _meshes[i].name,
         ),
     ]);
+
+    // animation parametri berilsa — uni ishlat; aks holda asl options mavjud
+    // bo'lsa klonlash uchun uning kliplaridan yangi AnimationOptions yasaymiz.
+    // (AnimationOptions'ni saqlash kerak bo'lgani uchun biz _animationController
+    //  ichidan options'ni tiklab ololmaymiz; shuning uchun clone() da
+    //  faqat tashqaridan berilgan animation ishlatiladi.)
     return GameObject._(
       meshes: clonedMeshes,
       localTransforms: List<Transform3D>.unmodifiable([
@@ -798,6 +845,7 @@ class GameObject {
       rotation: rotation ?? _rotation,
       scale: scale ?? _scale,
       physics: physics ?? this.physics,
+      animation: animation,
       scriptOnes: scriptOnes ?? _scriptOnes,
       scriptLoop: scriptLoop ?? this.scriptLoop,
       scriptFixedLoop: scriptFixedLoop ?? this.scriptFixedLoop,

@@ -1,4 +1,5 @@
 import 'package:get_it/get_it.dart';
+import 'package:htg/core/animation_controller.dart';
 import 'package:htg/core/game_object.dart';
 import 'package:htg/core/game_scene.dart';
 import 'package:htg_grahp/htg_grahp.dart';
@@ -50,10 +51,7 @@ void main() {
     expect(ball.meshes.single.transform.scale, Vector3(1.5, 1.5, 1.5));
     expect(ball.physics, same(physics));
 
-    final plane = GameObject.plane(
-      name: 'Floor',
-      scale: Vector3(10, 1, 20),
-    );
+    final plane = GameObject.plane(name: 'Floor', scale: Vector3(10, 1, 20));
     expect(plane.name, 'Floor');
     expect(plane.scale, Vector3(10, 1, 20));
     expect(plane.meshes.single.transform.scale, Vector3(10, 1, 20));
@@ -157,97 +155,115 @@ void main() {
     expect(second.scale, Vector3(2, 2, 2));
   });
 
-  test('ScaneObjectLoopedRun executes scriptLoop every frame for all objects', () {
-    final mover = GameObject.cube(
-      name: 'Mover',
-      scriptLoop: (object, deltaSeconds, _) {
-        object.position.x += 2 * deltaSeconds;
-      },
-    );
-    var zeroDtCalls = 0;
-    final counter = GameObject.cube(
-      name: 'Counter',
-      scriptLoop: (object, deltaSeconds, _) {
-        zeroDtCalls++;
-      },
-    );
-    final scene = GameScene(objects: [mover, counter]);
+  test(
+    'ScaneObjectLoopedRun executes scriptLoop every frame for all objects',
+    () {
+      final mover = GameObject.cube(
+        name: 'Mover',
+        scriptLoop: (object, deltaSeconds, _) {
+          object.position.x += 2 * deltaSeconds;
+        },
+      );
+      var zeroDtCalls = 0;
+      final counter = GameObject.cube(
+        name: 'Counter',
+        scriptLoop: (object, deltaSeconds, _) {
+          zeroDtCalls++;
+        },
+      );
+      final scene = GameScene(objects: [mover, counter]);
 
-    ScaneObjectLoopedRun(scene, 0.5);
-    ScaneObjectLoopedRun(scene, 0.25);
-    ScaneObjectLoopedRun(scene);
+      ScaneObjectLoopedRun(scene, 0.5);
+      ScaneObjectLoopedRun(scene, 0.25);
+      ScaneObjectLoopedRun(scene);
 
-    expect(mover.position.x, closeTo(1.5, 1e-9));
-    expect(mover.meshes.single.transform.position.x, closeTo(1.5, 1e-9));
-    expect(zeroDtCalls, 3);
-  });
+      expect(mover.position.x, closeTo(1.5, 1e-9));
+      expect(mover.meshes.single.transform.position.x, closeTo(1.5, 1e-9));
+      expect(zeroDtCalls, 3);
+    },
+  );
 
-  test('GameObject.clone shares geometry while keeping transforms independent', () {
-    final original = GameObject.cube(position: Vector3(1, 2, 3));
-    final copy = original.clone(position: Vector3(4, 5, 6));
+  test(
+    'GameObject.clone shares geometry while keeping transforms independent',
+    () {
+      final original = GameObject.cube(position: Vector3(1, 2, 3));
+      final copy = original.clone(position: Vector3(4, 5, 6));
 
-    expect(copy.meshes.single.geometry, same(original.meshes.single.geometry));
-    expect(copy.meshes.single.material, same(original.meshes.single.material));
-    expect(copy.position, Vector3(4, 5, 6));
-    expect(original.position, Vector3(1, 2, 3));
+      expect(
+        copy.meshes.single.geometry,
+        same(original.meshes.single.geometry),
+      );
+      expect(
+        copy.meshes.single.material,
+        same(original.meshes.single.material),
+      );
+      expect(copy.position, Vector3(4, 5, 6));
+      expect(original.position, Vector3(1, 2, 3));
 
-    copy.position.y += 10;
-    expect(original.position.y, 2);
-    expect(copy.meshes.single.transform.position.y, 15);
-  });
+      copy.position.y += 10;
+      expect(original.position.y, 2);
+      expect(copy.meshes.single.transform.position.y, 15);
+    },
+  );
 
-  test('PhysicsBodyOptions stores a defensive copy of velocity and validates it', () {
-    final input = Vector3(1, 2, 3);
-    final options = PhysicsBodyOptions.cube(velocity: input);
-    input.x = 99;
+  test(
+    'PhysicsBodyOptions stores a defensive copy of velocity and validates it',
+    () {
+      final input = Vector3(1, 2, 3);
+      final options = PhysicsBodyOptions.cube(velocity: input);
+      input.x = 99;
 
-    expect(options.velocity, Vector3(1, 2, 3));
-    expect(PhysicsBodyOptions.sphere().velocity, Vector3.zero());
-    expect(
-      () => PhysicsBodyOptions.box(
-        halfExtents: Vector3.all(1),
-        velocity: Vector3(double.nan, 0, 0),
-      ),
-      throwsArgumentError,
-    );
-  });
+      expect(options.velocity, Vector3(1, 2, 3));
+      expect(PhysicsBodyOptions.sphere().velocity, Vector3.zero());
+      expect(
+        () => PhysicsBodyOptions.box(
+          halfExtents: Vector3.all(1),
+          velocity: Vector3(double.nan, 0, 0),
+        ),
+        throwsArgumentError,
+      );
+    },
+  );
 
-  test('GameObject active and render flags control scripts, meshes, and rendering', () {
-    var initCalls = 0;
-    var loopCalls = 0;
-    final hidden = GameObject.cube(
-      name: 'Hidden',
-      render: false,
-      scriptOnes: (_, _) => initCalls++,
-      scriptLoop: (_, _, _) => loopCalls++,
-    );
-    final inactive = GameObject.sphere(
-      name: 'Inactive',
-      active: false,
-      scriptOnes: (_, _) => initCalls++,
-      scriptLoop: (_, _, _) => loopCalls++,
-    );
-    final visible = GameObject.pyramid(name: 'Visible');
-    final scene = GameScene(objects: [hidden, inactive, visible]);
+  test(
+    'GameObject active and render flags control scripts, meshes, and rendering',
+    () {
+      var initCalls = 0;
+      var loopCalls = 0;
+      final hidden = GameObject.cube(
+        name: 'Hidden',
+        render: false,
+        scriptOnes: (_, _) => initCalls++,
+        scriptLoop: (_, _, _) => loopCalls++,
+      );
+      final inactive = GameObject.sphere(
+        name: 'Inactive',
+        active: false,
+        scriptOnes: (_, _) => initCalls++,
+        scriptLoop: (_, _, _) => loopCalls++,
+      );
+      final visible = GameObject.pyramid(name: 'Visible');
+      final scene = GameScene(objects: [hidden, inactive, visible]);
 
-    expect(hidden.active, isTrue);
-    expect(hidden.render, isFalse);
-    expect(inactive.active, isFalse);
-    expect(inactive.render, isTrue);
-    expect(visible.active, isTrue);
-    expect(visible.render, isTrue);
+      expect(hidden.active, isTrue);
+      expect(hidden.render, isFalse);
+      expect(inactive.active, isFalse);
+      expect(inactive.render, isTrue);
+      expect(visible.active, isTrue);
+      expect(visible.render, isTrue);
 
-    ScaneObjectRun(scene);
-    ScaneObjectLoopedRun(scene, 0.1);
-    expect(initCalls, 1);
-    expect(loopCalls, 1);
-    expect(scene.meshes, [hidden.meshes.single, visible.meshes.single]);
-    expect(scene.renderScene().meshes, [visible.meshes.single]);
+      ScaneObjectRun(scene);
+      ScaneObjectLoopedRun(scene, 0.1);
+      expect(initCalls, 1);
+      expect(loopCalls, 1);
+      expect(scene.meshes, [hidden.meshes.single, visible.meshes.single]);
+      expect(scene.renderScene().meshes, [visible.meshes.single]);
 
-    final cloned = hidden.clone(active: false);
-    expect(cloned.active, isFalse);
-    expect(cloned.render, isFalse);
-  });
+      final cloned = hidden.clone(active: false);
+      expect(cloned.active, isFalse);
+      expect(cloned.render, isFalse);
+    },
+  );
 
   test('ScaneObjectRun and loops expose current scene via GetIt and run fixed loop', () {
     final scene = GameScene();
@@ -258,9 +274,10 @@ void main() {
       },
       scriptFixedLoop: (object, dt, getIt) {
         getIt<GameScene>().objects
-            .firstWhere((o) => o.name == 'Spawned')
-            .position
-            .y += dt * 10;
+                .firstWhere((o) => o.name == 'Spawned')
+                .position
+                .y +=
+            dt * 10;
       },
     );
     scene.add(spawner);
@@ -290,4 +307,136 @@ void main() {
       isTrue,
     );
   });
+
+  // ---------------------------------------------------------------------------
+  // Animatsiya testlari
+  // ---------------------------------------------------------------------------
+
+  test('AnimationController transitions states and falls back to idle', () {
+    final options = AnimationOptions(
+      clips: [
+        const AnimationClip(name: 'idle', duration: 0, loop: true),
+        const AnimationClip(name: 'walk', duration: 1.0),
+        const AnimationClip(name: 'attack', duration: 0.5),
+      ],
+      defaultState: 'idle',
+    );
+    final ctrl = AnimationController(options);
+
+    // Boshlang'ich holat
+    expect(ctrl.currentState, 'idle');
+
+    // walk'ga o'tish
+    ctrl.changeAnimation('walk');
+    expect(ctrl.currentState, 'walk');
+    expect(ctrl.elapsed, 0);
+
+    // walk ustida idle'ga o'tish — loop'siz walk, o'tish amalga oshishi kerak
+    ctrl.changeAnimation('idle');
+    expect(ctrl.currentState, 'idle');
+
+    // Yana walk'ga qaytib, update sinovi
+    ctrl.changeAnimation('walk');
+    ctrl.update(0.5);
+    expect(ctrl.currentState, 'walk'); // hali tugamagan
+
+    ctrl.update(0.6); // jami 1.1 s >= 1.0 s — idle'ga o'tish
+    expect(ctrl.currentState, 'idle');
+
+    // nextAnimation bilan: attack tugagandan keyin walk'ga o'tish
+    ctrl.changeAnimation('attack', nextAnimation: 'walk');
+    expect(ctrl.currentState, 'attack');
+    ctrl.update(0.6); // 0.6 s >= 0.5 s — walk'ga o'tish
+    expect(ctrl.currentState, 'walk');
+  });
+
+  test('AnimationController no-ops when changing to already-looping state', () {
+    final options = AnimationOptions(
+      clips: [const AnimationClip(name: 'idle', duration: 2.0, loop: true)],
+      defaultState: 'idle',
+    );
+    final ctrl = AnimationController(options);
+
+    // Bir oz vaqt o'tkazib elapsed'ni oshiramiz
+    ctrl.update(0.5);
+    final elapsedBefore = ctrl.elapsed;
+
+    // Allaqachon loop idle'daymiz — no-op bo'lishi kerak
+    ctrl.changeAnimation('idle');
+    expect(ctrl.currentState, 'idle');
+    expect(ctrl.elapsed, elapsedBefore); // elapsed o'zgarmasin
+  });
+
+  test('AnimationController warns and keeps state on unknown state', () {
+    final options = AnimationOptions(
+      clips: [const AnimationClip(name: 'idle', duration: 0, loop: true)],
+      defaultState: 'idle',
+    );
+    final ctrl = AnimationController(options);
+
+    // Noma'lum holat — crash bo'lmasin, joriy holat qolsin
+    ctrl.changeAnimation('nonexistent');
+    expect(ctrl.currentState, 'idle');
+  });
+
+  test(
+    'GameObject carries AnimationController built from AnimationOptions',
+    () {
+      final animOptions = AnimationOptions(
+        clips: [
+          const AnimationClip(name: 'idle', duration: 0, loop: true),
+          const AnimationClip(name: 'run', duration: 0.8),
+        ],
+        defaultState: 'idle',
+      );
+
+      final obj = GameObject.cube(animation: animOptions);
+      expect(obj.animationController, isNotNull);
+      expect(obj.animationController!.currentState, 'idle');
+
+      // clone() alohida kontroller instansini qaytarishi kerak
+      final cloned = obj.clone(animation: animOptions);
+      expect(cloned.animationController, isNotNull);
+      expect(
+        identical(obj.animationController, cloned.animationController),
+        isFalse,
+      );
+
+      // Animatsiyasiz obyekt — null
+      final plain = GameObject.cube();
+      expect(plain.animationController, isNull);
+    },
+  );
+
+  test(
+    'ScaneObjectAnimationUpdate advances controllers for active objects only',
+    () {
+      final animOptions = AnimationOptions(
+        clips: [
+          const AnimationClip(name: 'idle', duration: 0, loop: true),
+          const AnimationClip(name: 'walk', duration: 5.0),
+        ],
+        defaultState: 'idle',
+      );
+
+      final active = GameObject.cube(name: 'Active', animation: animOptions);
+      final inactive = GameObject.cube(
+        name: 'Inactive',
+        active: false,
+        animation: animOptions,
+      );
+
+      // Ikkalasini ham walk'ga o'tkaz
+      active.animationController!.changeAnimation('walk');
+      inactive.animationController!.changeAnimation('walk');
+
+      final scene = GameScene(objects: [active, inactive]);
+      ScaneObjectAnimationUpdate(scene, 0.3);
+
+      // Aktiv objektning elapsed oshgan bo'lishi kerak
+      expect(active.animationController!.elapsed, closeTo(0.3, 1e-9));
+      // Inaktiv objektning elapsed o'zgarmasligi kerak
+      expect(inactive.animationController!.elapsed, 0.0);
+    },
+  );
 }

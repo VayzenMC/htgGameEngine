@@ -42,6 +42,39 @@ class GpuRenderer {
         type: GpuSamplerBindingType.comparison,
       ),
     ], label: 'scene resources');
+    _skinnedUniformLayout = device.createBindGroupLayout([
+      GpuBindGroupLayoutEntry.buffer(
+        binding: 0,
+        visibility: GpuShaderStage.vertex | GpuShaderStage.fragment,
+        minBindingSize: _uniformBytes,
+      ),
+      const GpuBindGroupLayoutEntry.sampler(
+        binding: 1,
+        visibility: GpuShaderStage.fragment,
+      ),
+      const GpuBindGroupLayoutEntry.texture(
+        binding: 2,
+        visibility: GpuShaderStage.fragment,
+        viewDimension: GpuTextureViewDimension.d2,
+      ),
+      const GpuBindGroupLayoutEntry.texture(
+        binding: 3,
+        visibility: GpuShaderStage.fragment,
+        sampleType: GpuTextureSampleType.depth,
+        viewDimension: GpuTextureViewDimension.d2Array,
+      ),
+      const GpuBindGroupLayoutEntry.sampler(
+        binding: 4,
+        visibility: GpuShaderStage.fragment,
+        type: GpuSamplerBindingType.comparison,
+      ),
+      GpuBindGroupLayoutEntry.buffer(
+        binding: 5,
+        visibility: GpuShaderStage.vertex,
+        type: GpuBufferBindingType.readOnlyStorage,
+        minBindingSize: 64, // at least one mat4
+      ),
+    ], label: 'scene resources (skinned)');
     _refractionLayout = device.createBindGroupLayout([
       const GpuBindGroupLayoutEntry.sampler(
         binding: 0,
@@ -486,6 +519,224 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 ''';
 
+  // Skinned variant of the scene shader — vertex skinning via a joint matrix
+  // storage buffer bound at @group(0) @binding(5).
+  static const _skinnedShader = '''
+struct SceneUniforms {
+  model: mat4x4<f32>,
+  viewProjection: mat4x4<f32>,
+  lightViewProjectionNear: mat4x4<f32>,
+  lightViewProjectionFar: mat4x4<f32>,
+  baseColor: vec4<f32>,
+  ambientColor: vec4<f32>,
+  lightDirection: vec4<f32>,
+  lightColor: vec4<f32>,
+  materialParams: vec4<f32>,
+  waterParams: vec4<f32>,
+  waterDetail: vec4<f32>,
+  shadowParams: vec4<f32>,
+  shadowDepthRanges: vec4<f32>,
+  irradiance: array<vec4<f32>, 9>,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
+@group(0) @binding(1) var materialSampler: sampler;
+@group(0) @binding(2) var baseColorTexture: texture_2d<f32>;
+@group(0) @binding(3) var shadowMap: texture_depth_2d_array;
+@group(0) @binding(4) var shadowSampler: sampler_comparison;
+@group(0) @binding(5) var<storage, read> jointMatrices: array<mat4x4<f32>>;
+@group(1) @binding(0) var refractionSampler: sampler;
+@group(1) @binding(1) var refractionScene: texture_2d<f32>;
+
+struct VertexInput {
+  @location(0) position: vec3<f32>,
+  @location(1) normal:   vec3<f32>,
+  @location(2) uv:       vec2<f32>,
+  @location(3) joints:   vec4<f32>,
+  @location(4) weights:  vec4<f32>,
+}
+
+struct VertexOutput {
+  @builtin(position) clipPosition: vec4<f32>,
+  @location(0) normal: vec3<f32>,
+  @location(1) uv: vec2<f32>,
+  @location(2) viewDepth: f32,
+  @location(3) worldPosition: vec3<f32>,
+}
+
+@vertex
+fn vertexMain(input: VertexInput) -> VertexOutput {
+  var output: VertexOutput;
+  let j = vec4<u32>(
+    u32(input.joints.x),
+    u32(input.joints.y),
+    u32(input.joints.z),
+    u32(input.joints.w),
+  );
+  let skinMatrix =
+      input.weights.x * jointMatrices[j.x] +
+      input.weights.y * jointMatrices[j.y] +
+      input.weights.z * jointMatrices[j.z] +
+      input.weights.w * jointMatrices[j.w];
+  let skinnedPos    = skinMatrix * vec4<f32>(input.position, 1.0);
+  let skinnedNormal = normalize((skinMatrix * vec4<f32>(input.normal, 0.0)).xyz);
+  let worldPosition = uniforms.model * skinnedPos;
+  output.clipPosition  = uniforms.viewProjection * worldPosition;
+  output.normal        = normalize((uniforms.model * vec4<f32>(skinnedNormal, 0.0)).xyz);
+  output.uv            = input.uv;
+  output.viewDepth     = output.clipPosition.w;
+  output.worldPosition = worldPosition.xyz;
+  return output;
+}
+
+fn irradiance(normal: vec3<f32>) -> vec3<f32> {
+  let x = normal.x;
+  let y = normal.y;
+  let z = normal.z;
+  return uniforms.irradiance[0].rgb * 0.282095
+    + uniforms.irradiance[1].rgb * (0.488603 * y)
+    + uniforms.irradiance[2].rgb * (0.488603 * z)
+    + uniforms.irradiance[3].rgb * (0.488603 * x)
+    + uniforms.irradiance[4].rgb * (1.092548 * x * y)
+    + uniforms.irradiance[5].rgb * (1.092548 * y * z)
+    + uniforms.irradiance[6].rgb * (0.315392 * (3.0 * z * z - 1.0))
+    + uniforms.irradiance[7].rgb * (1.092548 * x * z)
+    + uniforms.irradiance[8].rgb * (0.546274 * (x * x - y * y));
+}
+
+fn sampleShadowCascade(
+  worldPosition: vec3<f32>,
+  normal: vec3<f32>,
+  diffuse: f32,
+  lightViewProj: mat4x4<f32>,
+  cascadeIndex: i32,
+  texelWorldSize: f32,
+  depthRange: f32,
+) -> vec2<f32> {
+  let normalOffset = texelWorldSize * (1.25 - 0.9 * diffuse);
+  let biasedWorld = worldPosition + normal * normalOffset;
+  let shadowPos = lightViewProj * vec4<f32>(biasedWorld, 1.0);
+  if (shadowPos.w <= 0.0) {
+    return vec2<f32>(1.0, 0.0);
+  }
+  let projected = shadowPos.xyz / shadowPos.w;
+  let uv = vec2<f32>(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+  if (
+    projected.z <= 0.0
+    || projected.z >= 1.0
+    || uv.x <= 0.0
+    || uv.x >= 1.0
+    || uv.y <= 0.0
+    || uv.y >= 1.0
+  ) {
+    return vec2<f32>(1.0, 0.0);
+  }
+  let texel = 1.0 / vec2<f32>(textureDimensions(shadowMap));
+  let bias = min(0.0004, texelWorldSize * 0.25 / max(depthRange, 0.1));
+  let compareDepth = projected.z - bias;
+  var visibility = 0.0;
+  for (var y = -1; y <= 1; y += 1) {
+    for (var x = -1; x <= 1; x += 1) {
+      let offset = vec2<f32>(f32(x), f32(y)) * texel;
+      visibility += textureSampleCompareLevel(
+        shadowMap,
+        shadowSampler,
+        uv + offset,
+        cascadeIndex,
+        compareDepth,
+      );
+    }
+  }
+  return vec2<f32>(visibility / 9.0, 1.0);
+}
+
+fn shadowVisibility(
+  worldPosition: vec3<f32>,
+  normal: vec3<f32>,
+  diffuse: f32,
+  viewDepth: f32,
+) -> f32 {
+  let nearEnd = uniforms.shadowParams.x;
+  let farEnd = uniforms.shadowParams.y;
+  if (diffuse <= 0.0 || viewDepth > farEnd) {
+    return 1.0;
+  }
+  let blendStart = nearEnd * 0.85;
+  var vis = 1.0;
+  if (viewDepth <= blendStart) {
+    let nearSample = sampleShadowCascade(
+      worldPosition, normal, diffuse,
+      uniforms.lightViewProjectionNear, 0,
+      uniforms.shadowParams.z, uniforms.shadowDepthRanges.x,
+    );
+    if (nearSample.y > 0.5) {
+      vis = nearSample.x;
+    } else {
+      let farSample = sampleShadowCascade(
+        worldPosition, normal, diffuse,
+        uniforms.lightViewProjectionFar, 1,
+        uniforms.shadowParams.w, uniforms.shadowDepthRanges.y,
+      );
+      vis = farSample.x;
+    }
+  } else if (viewDepth >= nearEnd) {
+    let farSample = sampleShadowCascade(
+      worldPosition, normal, diffuse,
+      uniforms.lightViewProjectionFar, 1,
+      uniforms.shadowParams.w, uniforms.shadowDepthRanges.y,
+    );
+    vis = farSample.x;
+  } else {
+    let nearSample = sampleShadowCascade(
+      worldPosition, normal, diffuse,
+      uniforms.lightViewProjectionNear, 0,
+      uniforms.shadowParams.z, uniforms.shadowDepthRanges.x,
+    );
+    let farSample = sampleShadowCascade(
+      worldPosition, normal, diffuse,
+      uniforms.lightViewProjectionFar, 1,
+      uniforms.shadowParams.w, uniforms.shadowDepthRanges.y,
+    );
+    if (nearSample.y < 0.5) {
+      vis = farSample.x;
+    } else {
+      let blend = smoothstep(blendStart, nearEnd, viewDepth);
+      vis = mix(nearSample.x, farSample.x, blend);
+    }
+  }
+  let fadeStart = farEnd * 0.9;
+  if (viewDepth > fadeStart) {
+    vis = mix(vis, 1.0, smoothstep(fadeStart, farEnd, viewDepth));
+  }
+  return vis;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  let normal = normalize(input.normal);
+  let toLight = normalize(-uniforms.lightDirection.xyz);
+  let diffuse = max(dot(normal, toLight), 0.0);
+  let indirect = max(irradiance(normal), vec3<f32>(0.0));
+  let visibility = select(
+    1.0,
+    shadowVisibility(input.worldPosition, normal, diffuse, input.viewDepth),
+    uniforms.materialParams.z > 0.5,
+  );
+  let direct = uniforms.lightColor.rgb * diffuse * visibility;
+  let textureColor = textureSample(baseColorTexture, materialSampler, input.uv);
+  let color = uniforms.baseColor * textureColor;
+  if (
+    uniforms.waterDetail.y > 0.5
+    && color.a < uniforms.waterDetail.z
+  ) {
+    discard;
+  }
+  let diffuseWeight = (1.0 - uniforms.materialParams.y);
+  let illumination = uniforms.ambientColor.rgb + indirect + direct * diffuseWeight;
+  return vec4<f32>(color.rgb * illumination, color.a);
+}
+''';
+
   final GpuDevice device;
   final int sampleCount;
   final _meshBuffers = HashMap<MeshGeometry, _MeshBuffers>.identity();
@@ -500,7 +751,15 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
         (GpuTextureFormat, GpuTextureFormat?, int, bool, bool),
         _PipelineBundle
       >{};
+  final _skinnedPipelines =
+      <
+        (GpuTextureFormat, GpuTextureFormat?, int, bool, bool),
+        _PipelineBundle
+      >{};
+  // Joint matrix storage buffers: one per MeshInstance (recreated when size changes).
+  final _jointBuffers = HashMap<MeshInstance, _JointBuffer>.identity();
   late final GpuBindGroupLayout _uniformLayout;
+  late final GpuBindGroupLayout _skinnedUniformLayout;
   late final GpuBindGroupLayout _refractionLayout;
   late final GpuBindGroupLayout _shadowUniformLayout;
   late final GpuBindGroupLayout _shadowModelLayout;
@@ -758,46 +1017,117 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   }) {
     renderPass.setBindGroup(1, refractionBindings);
     for (final mesh in meshes) {
-      renderPass.setPipeline(
-        _pipeline(
-          colorFormat,
-          depthFormat,
-          sampleCount,
-          transparent: transparent,
-          doubleSided: mesh.material.doubleSided,
-        ).renderPipeline,
-      );
+      final skinned = mesh.geometry.hasSkinning && mesh.jointMatrices != null;
+      if (skinned) {
+        renderPass.setPipeline(
+          _skinnedPipeline(
+            colorFormat,
+            depthFormat,
+            sampleCount,
+            transparent: transparent,
+            doubleSided: mesh.material.doubleSided,
+          ).renderPipeline,
+        );
+      } else {
+        renderPass.setPipeline(
+          _pipeline(
+            colorFormat,
+            depthFormat,
+            sampleCount,
+            transparent: transparent,
+            doubleSided: mesh.material.doubleSided,
+          ).renderPipeline,
+        );
+      }
       final geometryBuffers = _geometryBuffers(mesh.geometry);
       final uniforms = _uniformBuffer(mesh);
       _writeSceneUniforms(scene, viewProjection, shadowCascades, mesh);
       device.queue.writeBuffer(uniforms, _sceneUniformBytes);
-      final bindings = _bindGroups.putIfAbsent(
-        mesh,
-        () => device.createBindGroup(
-          layout: _uniformLayout,
-          entries: [
-            GpuBindGroupEntry.buffer(binding: 0, buffer: uniforms),
-            GpuBindGroupEntry.sampler(binding: 1, sampler: _sampler),
-            GpuBindGroupEntry.textureView(
-              binding: 2,
-              view:
-                  (mesh.material.baseColorTexture == null
-                          ? _whiteTexture
-                          : _uploadTexture(mesh.material.baseColorTexture!))
-                      .view,
-            ),
-            GpuBindGroupEntry.textureView(binding: 3, view: _shadowMapView),
-            GpuBindGroupEntry.sampler(binding: 4, sampler: _shadowSampler),
-          ],
-          label: '${mesh.name} scene uniforms',
-        ),
-      );
 
-      renderPass
-        ..setBindGroup(0, bindings)
-        ..setVertexBuffer(0, geometryBuffers.vertices)
-        ..setIndexBuffer(geometryBuffers.indices, geometryBuffers.indexFormat)
-        ..drawIndexed(indexCount: geometryBuffers.indexCount);
+      if (skinned) {
+        // Ensure joint storage buffer exists and is up-to-date.
+        final jm = mesh.jointMatrices!;
+        final needed = jm.lengthInBytes;
+        final existing = _jointBuffers[mesh];
+        _JointBuffer jointBuf;
+        if (existing == null || existing.buffer.size < needed) {
+          existing?.buffer.destroy();
+          final buf = device.createBuffer(
+            size: needed,
+            usage: GpuBufferUsage.storage | GpuBufferUsage.copyDst,
+            label: '${mesh.name} joint matrices',
+          );
+          jointBuf = _JointBuffer(buf, needed);
+          _jointBuffers[mesh] = jointBuf;
+          // Joint buffer changed: invalidate the bind group so it is rebuilt
+          // with the new buffer.
+          _bindGroups.remove(mesh);
+        } else {
+          jointBuf = existing;
+        }
+        device.queue.writeBuffer(
+          jointBuf.buffer,
+          jm.buffer.asUint8List(jm.offsetInBytes, jm.lengthInBytes),
+        );
+
+        final bindings = _bindGroups.putIfAbsent(
+          mesh,
+          () => device.createBindGroup(
+            layout: _skinnedUniformLayout,
+            entries: [
+              GpuBindGroupEntry.buffer(binding: 0, buffer: uniforms),
+              GpuBindGroupEntry.sampler(binding: 1, sampler: _sampler),
+              GpuBindGroupEntry.textureView(
+                binding: 2,
+                view:
+                    (mesh.material.baseColorTexture == null
+                            ? _whiteTexture
+                            : _uploadTexture(mesh.material.baseColorTexture!))
+                        .view,
+              ),
+              GpuBindGroupEntry.textureView(binding: 3, view: _shadowMapView),
+              GpuBindGroupEntry.sampler(binding: 4, sampler: _shadowSampler),
+              GpuBindGroupEntry.buffer(
+                binding: 5,
+                buffer: _jointBuffers[mesh]!.buffer,
+              ),
+            ],
+            label: '${mesh.name} skinned scene uniforms',
+          ),
+        );
+        renderPass
+          ..setBindGroup(0, bindings)
+          ..setVertexBuffer(0, geometryBuffers.vertices)
+          ..setIndexBuffer(geometryBuffers.indices, geometryBuffers.indexFormat)
+          ..drawIndexed(indexCount: geometryBuffers.indexCount);
+      } else {
+        final bindings = _bindGroups.putIfAbsent(
+          mesh,
+          () => device.createBindGroup(
+            layout: _uniformLayout,
+            entries: [
+              GpuBindGroupEntry.buffer(binding: 0, buffer: uniforms),
+              GpuBindGroupEntry.sampler(binding: 1, sampler: _sampler),
+              GpuBindGroupEntry.textureView(
+                binding: 2,
+                view:
+                    (mesh.material.baseColorTexture == null
+                            ? _whiteTexture
+                            : _uploadTexture(mesh.material.baseColorTexture!))
+                        .view,
+              ),
+              GpuBindGroupEntry.textureView(binding: 3, view: _shadowMapView),
+              GpuBindGroupEntry.sampler(binding: 4, sampler: _shadowSampler),
+            ],
+            label: '${mesh.name} scene uniforms',
+          ),
+        );
+        renderPass
+          ..setBindGroup(0, bindings)
+          ..setVertexBuffer(0, geometryBuffers.vertices)
+          ..setIndexBuffer(geometryBuffers.indices, geometryBuffers.indexFormat)
+          ..drawIndexed(indexCount: geometryBuffers.indexCount);
+      }
     }
   }
 
@@ -1311,6 +1641,97 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     );
   }
 
+  _PipelineBundle _skinnedPipeline(
+    GpuTextureFormat colorFormat,
+    GpuTextureFormat? depthFormat,
+    int sampleCount, {
+    bool transparent = false,
+    bool doubleSided = false,
+  }) {
+    return _skinnedPipelines.putIfAbsent(
+      (colorFormat, depthFormat, sampleCount, transparent, doubleSided),
+      () {
+        final shader = device.createShaderModule(
+          _skinnedShader,
+          label: 'skinned scene shader',
+        );
+        final layout = device.createPipelineLayout([
+          _skinnedUniformLayout,
+          _refractionLayout,
+        ], label: 'skinned scene pipeline layout');
+        final renderPipeline = device.createRenderPipeline(
+          GpuRenderPipelineDescriptor(
+            label: 'htg_grahp skinned mesh pipeline',
+            layout: layout,
+            vertexModule: shader,
+            vertexEntryPoint: 'vertexMain',
+            vertexBuffers: const [
+              GpuVertexBufferLayout(
+                arrayStride: 64,
+                attributes: [
+                  GpuVertexAttribute(
+                    format: GpuVertexFormat.float32x3,
+                    offset: 0,
+                    shaderLocation: 0,
+                  ),
+                  GpuVertexAttribute(
+                    format: GpuVertexFormat.float32x3,
+                    offset: 12,
+                    shaderLocation: 1,
+                  ),
+                  GpuVertexAttribute(
+                    format: GpuVertexFormat.float32x2,
+                    offset: 24,
+                    shaderLocation: 2,
+                  ),
+                  GpuVertexAttribute(
+                    format: GpuVertexFormat.float32x4,
+                    offset: 32,
+                    shaderLocation: 3,
+                  ),
+                  GpuVertexAttribute(
+                    format: GpuVertexFormat.float32x4,
+                    offset: 48,
+                    shaderLocation: 4,
+                  ),
+                ],
+              ),
+            ],
+            fragmentModule: shader,
+            fragmentEntryPoint: 'fragmentMain',
+            colorTargets: [
+              GpuColorTargetState(
+                format: colorFormat,
+                blend: transparent
+                    ? const GpuBlendState(
+                        color: GpuBlendComponent(
+                          srcFactor: GpuBlendFactor.srcAlpha,
+                          dstFactor: GpuBlendFactor.oneMinusSrcAlpha,
+                        ),
+                        alpha: GpuBlendComponent(
+                          srcFactor: GpuBlendFactor.one,
+                          dstFactor: GpuBlendFactor.oneMinusSrcAlpha,
+                        ),
+                      )
+                    : null,
+              ),
+            ],
+            cullMode: doubleSided ? GpuCullMode.none : GpuCullMode.back,
+            depthStencil: depthFormat != null
+                ? GpuDepthStencilState(
+                    format: depthFormat,
+                    depthWriteEnabled: !transparent,
+                    depthCompare: GpuCompareFunction.less,
+                  )
+                : null,
+            multisampleCount: sampleCount,
+          ),
+        );
+        return _PipelineBundle(renderPipeline);
+      },
+    );
+  }
+
   void _writeSceneUniforms(
     RenderScene scene,
     Matrix4 viewProjection,
@@ -1598,6 +2019,9 @@ fn uiFrag(in: VertexOutput) -> @location(0) vec4<f32> {
     for (final buffer in _shadowBuffers.values) {
       buffer.destroy();
     }
+    for (final jb in _jointBuffers.values) {
+      jb.buffer.destroy();
+    }
     for (final buffer in _shadowPassBuffers) {
       buffer.destroy();
     }
@@ -1617,8 +2041,17 @@ fn uiFrag(in: VertexOutput) -> @location(0) vec4<f32> {
     _shadowBindGroups.clear();
     _textures.clear();
     _pipelines.clear();
+    _skinnedPipelines.clear();
+    _jointBuffers.clear();
     device.destroy();
   }
+}
+
+class _JointBuffer {
+  const _JointBuffer(this.buffer, this.size);
+
+  final GpuBuffer buffer;
+  final int size;
 }
 
 class _MeshBuffers {

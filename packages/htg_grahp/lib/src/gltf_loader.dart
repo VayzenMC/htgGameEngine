@@ -7,15 +7,128 @@ import 'geometry.dart';
 import 'scene.dart';
 import 'texture.dart';
 
+/// Skin data for a single mesh: joint node indices + inverse bind matrices.
+class GltfSkinData {
+  const GltfSkinData({
+    required this.jointNodeIndices,
+    required this.inverseBindMatrices,
+  });
+
+  /// Node indices (in document node list) for each joint slot.
+  final List<int> jointNodeIndices;
+
+  /// One Matrix4 per joint (column-major, from the inverseBindMatrices accessor).
+  final List<Matrix4> inverseBindMatrices;
+}
+
 class GltfAsset3D {
   GltfAsset3D({
     required List<MeshInstance> meshes,
     required List<GltfAnimation3D> animations,
+    required Map<int, List<MeshInstance>> nodeToMeshes,
+    Map<int, GltfSkinData>? meshSkins,
+    Map<int, List<MeshInstance>>? meshDocIndexToInstances,
   }) : meshes = List.unmodifiable(meshes),
-       animations = List.unmodifiable(animations);
+       animations = List.unmodifiable(animations),
+       nodeToMeshes = Map.unmodifiable({
+         for (final e in nodeToMeshes.entries)
+           e.key: List<MeshInstance>.unmodifiable(e.value),
+       }),
+       meshSkins = Map.unmodifiable(meshSkins ?? {}),
+       meshDocIndexToInstances = Map.unmodifiable({
+         for (final e in (meshDocIndexToInstances ?? {}).entries)
+           e.key: List<MeshInstance>.unmodifiable(e.value),
+       });
 
   final List<MeshInstance> meshes;
   final List<GltfAnimation3D> animations;
+
+  /// GLB node indeksi → o'sha node'ga tegishli [MeshInstance] lar.
+  final Map<int, List<MeshInstance>> nodeToMeshes;
+
+  /// mesh index → skin data (joint node indices + inverse bind matrices).
+  final Map<int, GltfSkinData> meshSkins;
+
+  /// Document mesh index → shu mesh'ga tegishli [MeshInstance] lar.
+  /// Skeletal animatsiya uchun skin'ni to'g'ri MeshInstance'ga bog'lash uchun.
+  final Map<int, List<MeshInstance>> meshDocIndexToInstances;
+
+  /// Computes world transforms for all nodes animated at time [t].
+  ///
+  /// Applies [animationName] to node local transforms, then propagates
+  /// them down the hierarchy to produce world-space matrices indexed by
+  /// node index.  Returns an empty map if the animation is not found.
+  Map<int, Matrix4> sampleNodeWorldTransforms(
+    String animationName,
+    double t, {
+    bool loop = true,
+  }) {
+    if (_document == null) return {};
+    final anim = animations.cast<GltfAnimation3D?>().firstWhere(
+      (a) => a?.name == animationName,
+      orElse: () => null,
+    );
+    if (anim == null) return {};
+
+    final document = _document!;
+    final result = <int, Matrix4>{};
+
+    void visit(NodeIdx nodeIdx, Matrix4 parentWorld) {
+      final node = document.nodes.getOrNull(nodeIdx);
+      if (node == null) return;
+      final localT = anim.sampleNode(nodeIdx.value, t, loop: loop);
+      final localMatrix = localT != null
+          ? localT.matrix
+          : GltfLoader._transformMatrix(node.transform);
+      final worldMatrix = Matrix4.copy(parentWorld)..multiply(localMatrix);
+      result[nodeIdx.value] = worldMatrix;
+      for (final child in node.children) {
+        visit(child, worldMatrix);
+      }
+    }
+
+    final scene = document.defaultScene;
+    final roots =
+        scene?.nodes ??
+        GltfLoader._rootNodeIndices(
+          document.nodes.values.toList(growable: false),
+        );
+    for (final root in roots) {
+      visit(root, Matrix4.identity());
+    }
+    return result;
+  }
+
+  /// Computes the current joint matrices for [meshIndex].
+  ///
+  /// Returns null when the mesh has no associated skin. [nodeWorldTransforms]
+  /// must contain all joint nodes (use [sampleNodeWorldTransforms] to build it).
+  Float32List? computeJointMatrices(
+    int meshIndex,
+    Map<int, Matrix4> nodeWorldTransforms,
+  ) {
+    final skin = meshSkins[meshIndex];
+    if (skin == null) return null;
+    final count = skin.jointNodeIndices.length;
+    final result = Float32List(count * 16);
+    for (var i = 0; i < count; i++) {
+      final nodeIndex = skin.jointNodeIndices[i];
+      final worldTransform =
+          nodeWorldTransforms[nodeIndex] ?? Matrix4.identity();
+      final jointMatrix = Matrix4.copy(worldTransform)
+        ..multiply(skin.inverseBindMatrices[i]);
+      final storage = jointMatrix.storage;
+      final base = i * 16;
+      for (var j = 0; j < 16; j++) {
+        result[base + j] = storage[j];
+      }
+    }
+    return result;
+  }
+
+  // Internal: populated by GltfLoader so sampleNodeWorldTransforms can
+  // traverse the hierarchy without re-parsing.
+  GltfDocument? _document;
 }
 
 class GltfAnimation3D {
@@ -50,12 +163,39 @@ class GltfLoader {
   }) {
     final document = Glb.parse(bytes);
     final meshes = <MeshInstance>[];
+    final nodeToMeshes = <int, List<MeshInstance>>{};
+    final meshDocIndexToInstances = <int, List<MeshInstance>>{};
     final materialCache = <int, GraphicsMaterial>{};
     final textureCache = <int, Texture2D>{};
+    // mesh document index → skin data
+    final meshSkins = <int, GltfSkinData>{};
     final scene = document.defaultScene;
     final roots =
         scene?.nodes ??
         _rootNodeIndices(document.nodes.values.toList(growable: false));
+
+    // Build mesh → skin mapping from node skin references.
+    // A node that references both a mesh and a skin associates that skin
+    // with the mesh index.
+    for (final node in document.nodes.values) {
+      final skinIdx = node.skin;
+      final meshIdx = node.mesh;
+      if (skinIdx == null || meshIdx == null) continue;
+      if (meshSkins.containsKey(meshIdx.value)) continue;
+      final skin = document.skins.getOrNull(skinIdx);
+      if (skin == null) continue;
+      final ibmFloats = skin.getInverseBindMatrices(document);
+      final inverseBindMatrices = <Matrix4>[
+        for (var i = 0; i < skin.joints.length; i++)
+          Matrix4.fromList(
+            List<double>.generate(16, (j) => ibmFloats[i * 16 + j]),
+          ),
+      ];
+      meshSkins[meshIdx.value] = GltfSkinData(
+        jointNodeIndices: [for (final j in skin.joints) j.value],
+        inverseBindMatrices: inverseBindMatrices,
+      );
+    }
 
     void visit(NodeIdx index, Matrix4 parentTransform) {
       final node = document.nodes.getOrNull(index);
@@ -84,21 +224,24 @@ class GltfLoader {
             primitive,
             '${node.name ?? sourceMesh.name ?? 'mesh'}[$primitiveIndex]',
           );
-          meshes.add(
-            MeshInstance(
-              geometry: geometry,
-              material: _decodeMaterial(
-                document,
-                primitive.material,
-                materialCache: materialCache,
-                textureCache: textureCache,
-              ),
-              transform: _transformFromMatrix(worldTransform),
-              shaderPreset: shaderPreset,
-              shaderParameters: shaderParameters,
-              name: node.name ?? sourceMesh.name ?? geometry.name,
+          final instance = MeshInstance(
+            geometry: geometry,
+            material: _decodeMaterial(
+              document,
+              primitive.material,
+              materialCache: materialCache,
+              textureCache: textureCache,
             ),
+            transform: _transformFromMatrix(worldTransform),
+            shaderPreset: shaderPreset,
+            shaderParameters: shaderParameters,
+            name: node.name ?? sourceMesh.name ?? geometry.name,
           );
+          meshes.add(instance);
+          nodeToMeshes.putIfAbsent(index.value, () => []).add(instance);
+          meshDocIndexToInstances
+              .putIfAbsent(meshIndex.value, () => [])
+              .add(instance);
         }
       }
       for (final child in node.children) {
@@ -110,13 +253,18 @@ class GltfLoader {
       visit(root, Matrix4.identity());
     }
 
-    return GltfAsset3D(
+    final asset = GltfAsset3D(
       meshes: meshes,
+      nodeToMeshes: nodeToMeshes,
+      meshDocIndexToInstances: meshDocIndexToInstances,
+      meshSkins: meshSkins,
       animations: [
         for (final animation in document.animations.values)
           _decodeAnimation(document, animation),
       ],
     );
+    asset._document = document;
+    return asset;
   }
 
   static List<NodeIdx> _rootNodeIndices(List<GltfNode> nodes) {
@@ -183,6 +331,15 @@ class GltfLoader {
       throw FormatException('Primitive "$name" has invalid TEXCOORD_0 data.');
     }
 
+    // Read skinning data (JOINTS_0 and WEIGHTS_0).
+    final jointsRaw = primitive.getJoints0(document);
+    final weightsRaw = primitive.getWeights0(document);
+    final hasSkinning =
+        jointsRaw != null &&
+        weightsRaw != null &&
+        jointsRaw.length == vertexCount * 4 &&
+        weightsRaw.length == vertexCount * 4;
+
     final indices = _decodeIndices(document, primitive, vertexCount);
     final triangleIndices = _triangulate(indices, primitive.mode.value);
     final computedNormals = normals == null
@@ -206,6 +363,22 @@ class GltfLoader {
           uv: uvs == null
               ? Vector2.zero()
               : Vector2(uvs[i * 2], uvs[i * 2 + 1]),
+          joints: hasSkinning
+              ? [
+                  jointsRaw[i * 4],
+                  jointsRaw[i * 4 + 1],
+                  jointsRaw[i * 4 + 2],
+                  jointsRaw[i * 4 + 3],
+                ]
+              : null,
+          weights: hasSkinning
+              ? [
+                  weightsRaw[i * 4].toDouble(),
+                  weightsRaw[i * 4 + 1].toDouble(),
+                  weightsRaw[i * 4 + 2].toDouble(),
+                  weightsRaw[i * 4 + 3].toDouble(),
+                ]
+              : null,
         ),
     ];
     return MeshGeometry(

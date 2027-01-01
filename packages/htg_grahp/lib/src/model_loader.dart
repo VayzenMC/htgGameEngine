@@ -16,6 +16,19 @@ class ModelLoader {
     ShaderPreset shaderPreset = ShaderPreset.standard,
     ShaderParameters shaderParameters = const ShaderParameters(),
   }) async {
+    final asset = await loadAsset(
+      filePath,
+      shaderPreset: shaderPreset,
+      shaderParameters: shaderParameters,
+    );
+    return asset.meshes.toList();
+  }
+
+  static Future<GltfAsset3D> loadAsset(
+    String filePath, {
+    ShaderPreset shaderPreset = ShaderPreset.standard,
+    ShaderParameters shaderParameters = const ShaderParameters(),
+  }) async {
     final extension = _extensionOf(filePath);
     if (extension != '.glb' && extension != '.fbx') {
       throw FormatException(
@@ -23,20 +36,21 @@ class ModelLoader {
         'Supported formats: .glb and ASCII .fbx.',
       );
     }
-
     final bytes = await File(filePath).readAsBytes();
     if (extension == '.glb') {
       return GltfLoader.loadGlb(
         bytes,
         shaderPreset: shaderPreset,
         shaderParameters: shaderParameters,
-      ).meshes;
+      );
     }
-    return FbxLoader.load(
+    // FBX animatsiyalarni qo'llab-quvvatlamaydi — bo'sh asset qaytariladi
+    final fbxMeshes = FbxLoader.load(
       bytes,
       shaderPreset: shaderPreset,
       shaderParameters: shaderParameters,
     );
+    return GltfAsset3D(meshes: fbxMeshes, animations: [], nodeToMeshes: {});
   }
 
   static ({Vector3 minimum, Vector3 maximum, Vector3 center, double radius})
@@ -70,12 +84,7 @@ class ModelLoader {
 
     final center = (minimum + maximum) * 0.5;
     final radius = (maximum - minimum).length * 0.5;
-    return (
-      minimum: minimum,
-      maximum: maximum,
-      center: center,
-      radius: radius,
-    );
+    return (minimum: minimum, maximum: maximum, center: center, radius: radius);
   }
 
   static void _applyFrameCamera(

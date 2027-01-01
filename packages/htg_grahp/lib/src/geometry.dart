@@ -4,12 +4,25 @@ import 'dart:typed_data';
 import 'package:vector_math/vector_math_64.dart';
 
 class MeshVertex {
-  MeshVertex({required this.position, required this.normal, Vector2? uv})
-    : uv = uv ?? Vector2.zero();
+  MeshVertex({
+    required this.position,
+    required this.normal,
+    Vector2? uv,
+    List<int>? joints,
+    List<double>? weights,
+  }) : uv = uv ?? Vector2.zero(),
+       joints = joints ?? const [0, 0, 0, 0],
+       weights = weights ?? const [1.0, 0.0, 0.0, 0.0];
 
   final Vector3 position;
   final Vector3 normal;
   final Vector2 uv;
+
+  /// Four joint indices for skeletal animation. Defaults to [0,0,0,0].
+  final List<int> joints;
+
+  /// Four blend weights for skeletal animation. Defaults to [1,0,0,0].
+  final List<double> weights;
 }
 
 class MeshGeometry {
@@ -38,7 +51,51 @@ class MeshGeometry {
   final List<int> indices;
   final String name;
 
+  /// True when any vertex carries non-default joint/weight data,
+  /// indicating that GPU vertex skinning is required.
+  bool get hasSkinning => vertices.any(
+    (v) =>
+        v.joints[0] != 0 ||
+        v.joints[1] != 0 ||
+        v.joints[2] != 0 ||
+        v.joints[3] != 0 ||
+        v.weights[1] != 0.0 ||
+        v.weights[2] != 0.0 ||
+        v.weights[3] != 0.0,
+  );
+
+  /// Interleaved per-vertex data for upload to the GPU.
+  ///
+  /// Non-skinned meshes: 8 floats/vertex (stride 32 bytes)
+  ///   pos(3) + normal(3) + uv(2)
+  ///
+  /// Skinned meshes: 16 floats/vertex (stride 64 bytes)
+  ///   pos(3) + normal(3) + uv(2) + joints(4 as f32) + weights(4)
   Float32List get interleavedVertexData {
+    if (hasSkinning) {
+      final data = Float32List(vertices.length * 16);
+      for (var i = 0; i < vertices.length; i++) {
+        final vertex = vertices[i];
+        final offset = i * 16;
+        data[offset] = vertex.position.x;
+        data[offset + 1] = vertex.position.y;
+        data[offset + 2] = vertex.position.z;
+        data[offset + 3] = vertex.normal.x;
+        data[offset + 4] = vertex.normal.y;
+        data[offset + 5] = vertex.normal.z;
+        data[offset + 6] = vertex.uv.x;
+        data[offset + 7] = vertex.uv.y;
+        data[offset + 8] = vertex.joints[0].toDouble();
+        data[offset + 9] = vertex.joints[1].toDouble();
+        data[offset + 10] = vertex.joints[2].toDouble();
+        data[offset + 11] = vertex.joints[3].toDouble();
+        data[offset + 12] = vertex.weights[0];
+        data[offset + 13] = vertex.weights[1];
+        data[offset + 14] = vertex.weights[2];
+        data[offset + 15] = vertex.weights[3];
+      }
+      return data;
+    }
     final data = Float32List(vertices.length * 8);
     for (var i = 0; i < vertices.length; i++) {
       final vertex = vertices[i];

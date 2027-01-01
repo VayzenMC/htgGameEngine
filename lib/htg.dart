@@ -1,3 +1,4 @@
+export 'core/animation_controller.dart';
 export 'core/game_object.dart';
 export 'core/game_scene.dart';
 export 'core/input.dart';

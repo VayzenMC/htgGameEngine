@@ -144,6 +144,7 @@ abstract class BaseGameScene {
 
         onFrame(dt);
         ScaneObjectLoopedRun(scene, dt);
+        ScaneObjectAnimationUpdate(scene, clampedDt);
         physics.step(dt);
 
         input.update();

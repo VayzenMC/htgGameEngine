@@ -5,6 +5,7 @@ import 'package:htg/maps/base_game_scene.dart';
 import 'package:htg/scripts/fps_controller.dart';
 import 'package:htg/scripts/object_spawner.dart';
 import 'package:htg_grahp/htg_grahp.dart';
+import 'package:htg/core/animation_controller.dart';
 import 'package:htg_ui/htg_ui.dart';
 import 'package:vector_math/vector_math_64.dart';
 
@@ -15,20 +16,8 @@ class FpsTest extends BaseGameScene {
         name: 'Box1',
         position: Vector3(5, 0.5, 0),
         color: const ColorRgba(0.9, 1, 0.2),
-        physics: PhysicsBodyOptions.cube(
-          mass: 30,
-          motionType: PhysicsMotionType.dynamic,
-        ),
       ),
-      GameObject.cube(
-        name: 'Box2',
-        position: Vector3(-4, 1, 3),
-        color: const ColorRgba(0.3, 0.7, 0.4),
-        physics: PhysicsBodyOptions.cube(
-          mass: 30,
-          motionType: PhysicsMotionType.dynamic,
-        ),
-      ),
+
       GameObject.sphere(
         name: 'Ball',
         position: Vector3(0, 3, -5),
@@ -90,7 +79,7 @@ class FpsTest extends BaseGameScene {
       name: 'Player',
       radius: 0.4,
       halfHeight: 0.4,
-      position: Vector3(5, 15, 10),
+      position: Vector3(5, 1, 17),
       color: const ColorRgba(0.4, 0.6, 1.0),
       render: false,
       physics: PhysicsBodyOptions.capsule(
@@ -98,8 +87,8 @@ class FpsTest extends BaseGameScene {
         halfHeight: 0.4,
         motionType: PhysicsMotionType.dynamic,
         friction: 0.5,
-        linearDamping: 0.1,
-        angularDamping: 1.0,
+        linearDamping: 1,
+        angularDamping: 30,
         lockRotation: const PhysicsAxisLock(x: true, y: false, z: true),
         mass: 20,
       ),
@@ -114,9 +103,9 @@ class FpsTest extends BaseGameScene {
           moveSpeed: 6.0,
           sprintMultiplier: 2.5,
           lookSensitivity: 0.0025,
-          jumpImpulse: 4,
+          jumpImpulse: 5,
           eyeHeight: 0.3,
-          stepHeight: 0.004,
+          stepHeight: 0.4,
         );
 
         // Koordinatani UI labelga yozamiz
@@ -139,6 +128,33 @@ class FpsTest extends BaseGameScene {
       },
     );
     scene.add(player);
+
+    final charAsset = await ModelLoader.loadAsset('assets/character.glb');
+    final character = await GameObject.model(
+      'assets/character.glb',
+      position: Vector3(5, 2, 10),
+      scale: Vector3(50, 50, 50),
+      rotation: Quaternion(0.675591, 0, 0, -0.737277),
+      animation: AnimationOptions.fromAsset(charAsset, loopStates: {'Idle'}),
+      physics: PhysicsBodyOptions.mesh(
+        motionType: PhysicsMotionType.dynamic,
+        friction: 0.5,
+        linearDamping: 0.1,
+        angularDamping: 1.0,
+        lockRotation: const PhysicsAxisLock(x: true, y: true, z: true),
+        mass: 20,
+      ),
+      scriptFixedLoop: (object, deltaSeconds, getIt) {
+        print("${object.position.x},${object.position.y},${object.position.z}");
+        // final box1 = scene.objects.firstWhere(
+        //   (o) => o.name == 'Box1',
+        //   orElse: () => object,
+        // );
+        // box1.position = object.position;
+      },
+    );
+    scene.add(character);
+    physics.add(character);
   }
 
   @override

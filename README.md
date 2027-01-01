@@ -715,6 +715,121 @@ final semi  = uiColor(0, 0, 0, 128);  // yarim shaffof qora
 
 ---
 
+## Animation
+
+`lib/core/animation_controller.dart` — string-state asosidagi animatsiya tizimi.
+GLB modellar uchun model ichidagi animatsiyalar to'g'ridan `MeshInstance`
+transform'lariga qo'llanadi — alohida skeletal shader kerak emas.
+
+### Asosiy turlar
+
+| Tur | Tavsif |
+|-----|--------|
+| `AnimationClip` | Bir holat: nom, davomiylik (soniya), loop bayrog'i |
+| `AnimationOptions` | Kliplar ro'yxati va boshlang'ich holat — `GameObject`'ga beriladi |
+| `AnimationController` | Holat mashinasi; `changeAnimation` + `update` orqali boshqariladi |
+
+`AnimationClip` parametrlari:
+
+| Parametr | Standart | Tavsif |
+|----------|----------|--------|
+| `name` | — | Holat identifikatori; GLB modellarda **animatsiya nomi bilan mos kelishi shart** (majburiy) |
+| `duration` | — | Davomiylik (soniya); GLB dan yuklanganda avtomatik to'ldiriladi (majburiy) |
+| `loop` | `false` | `true` bo'lsa cheksiz takrorlanadi |
+
+### GLB modelda animatsiya
+
+GLB ichidagi animatsiya nomlari (Blender'da berilgan nomlar) `AnimationClip.name`
+bilan mos kelishi kerak. `AnimationOptions.fromAsset` barcha kliplarni avtomatik
+yuklab oladi:
+
+```dart
+@override
+Future<void> onInit(PhysicsRunner physics) async {
+  final asset = await ModelLoader.loadAsset('assets/character.glb');
+
+  final character = await GameObject.model(
+    'assets/character.glb',
+    animation: AnimationOptions.fromAsset(
+      asset,
+      defaultState: 'Idle',          // GLB dagi animatsiya nomi
+      loopStates: {'Idle', 'Walk'},   // shu nomlar loop bo'ladi
+    ),
+  );
+  scene.add(character);
+}
+```
+
+`GameObject.model()` ichida `AnimationController.attach(asset)` avtomatik
+chaqiriladi — `MeshInstance` transform'lari har kadrda yangilanadi.
+
+### Qo'lda klip yozish (primitiv obyektlar uchun)
+
+GLB bo'lmagan obyektlar uchun kliplarni o'zingiz belgilaysiz. Bu holda
+`AnimationController` faqat timer va state mashinkasi bo'lib ishlaydi —
+transform'larni `scriptLoop` ichida o'zingiz qo'llaysiz:
+
+```dart
+GameObject.cube(
+  name: 'Door',
+  animation: AnimationOptions(
+    clips: [
+      const AnimationClip(name: 'idle',  duration: 0,   loop: true),
+      const AnimationClip(name: 'open',  duration: 0.6),
+      const AnimationClip(name: 'close', duration: 0.6),
+    ],
+    defaultState: 'idle',
+  ),
+  scriptLoop: (object, dt, getIt) {
+    final ctrl = object.animationController!;
+    // Elapsed'ni o'qib transform qo'llash
+    if (ctrl.currentState == 'open') {
+      final t = (ctrl.elapsed / 0.6).clamp(0.0, 1.0);
+      object.rotation = Quaternion.axisAngle(Vector3(0, 1, 0), t * 1.5708);
+    }
+  },
+)
+```
+
+### `changeAnimation` qoidalari
+
+- Noma'lum holat berilsa — ogohlantirish chiqariladi, joriy holat saqlanadi (exception yo'q).
+- Allaqachon shu loop holatdasiz — hech narsa bo'lmaydi (elapsed qayta tiklanmaydi).
+- Boshqa holat berilsa — klip almashadi, `elapsed` nolga tushadi, `nextAnimation` saqlanadi.
+- Loop bo'lmagan klip tugagandan keyin `nextAnimation` berilmagan bo'lsa — `'idle'`ga o'tiladi.
+
+```dart
+ctrl.changeAnimation('attack');                    // tugagandan keyin 'idle'
+ctrl.changeAnimation('attack', nextAnimation: 'walk'); // tugagandan keyin 'walk'
+```
+
+### `ScaneObjectAnimationUpdate`
+
+`BaseGameScene` har kadrda `ScaneObjectLoopedRun` dan **keyin**, `physics.step` dan **oldin**
+`ScaneObjectAnimationUpdate(scene, clampedDt)` ni avtomatik chaqiradi. Barcha aktiv
+`animationController`'lar yangilanadi — qo'lda chaqirishga hojat yo'q.
+
+Agar siz `BaseGameScene` ishlatmasangiz, loop ichida o'zingiz chaqirishingiz mumkin:
+
+```dart
+ScaneObjectAnimationUpdate(scene, dt);
+```
+
+### `AnimationController` API
+
+```dart
+final ctrl = object.animationController!;
+
+ctrl.currentState;          // joriy holat nomi: 'idle', 'walk', ...
+ctrl.elapsed;               // joriy klipda o'tgan vaqt (soniya)
+
+ctrl.changeAnimation('walk');
+ctrl.changeAnimation('attack', nextAnimation: 'idle');
+```
+
+
+---
+
 ## Testlar
 
 ```powershell

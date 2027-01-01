@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:vector_math/vector_math_64.dart';
 
 import 'geometry.dart';
@@ -126,6 +128,14 @@ class MeshInstance {
   final ShaderPreset shaderPreset;
   final ShaderParameters shaderParameters;
   final String name;
+
+  /// Skin joint matrices for GPU vertex skinning.
+  ///
+  /// Null means no skinning (all joints use identity). When set, this must
+  /// be a [Float32List] with 16 floats per joint (column-major mat4),
+  /// matching the joint count of the associated skin. The renderer uploads
+  /// this to a storage buffer bound at @group(0) @binding(5).
+  Float32List? jointMatrices;
 }
 
 class GraphicsObject extends MeshInstance {
